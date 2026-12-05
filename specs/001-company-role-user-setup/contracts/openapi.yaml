@@ -48,6 +48,16 @@ paths:
         are written in one transaction, so a company is never left with no
         way to log into it. Roles are global and seeded once platform-wide,
         not per-company.
+
+        The same transaction also seeds the company's starting Categories
+        ("Student", "Teaching Staff", "Non-Teaching Staff"). Without at
+        least one, the tenant cannot accept a student registration at all —
+        `category_id` is required there, and GET /auth/register/options
+        would return an empty list. They are a starting point, not a fixed
+        set: the Company Admin can rename, extend or soft-delete them from
+        /tenant/categories. Departments are deliberately NOT seeded — they
+        are the canteen's own academic departments and are optional at
+        registration.
       requestBody:
         required: true
         content:
