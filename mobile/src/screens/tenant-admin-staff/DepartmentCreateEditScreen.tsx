@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { colors, radius } from '../../theme/tokens';
@@ -27,20 +27,46 @@ export function DepartmentCreateEditScreen({ route, navigation }: Props) {
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
+  /**
+   * A failed prefill used to leave this form blank with nothing said, which
+   * reads as "this department has no name". Worse, it is a form offering to
+   * PATCH a record we failed to read — so the failure also blocks Save
+   * until the prefill succeeds.
+   */
+  const [prefillFailed, setPrefillFailed] = useState(false);
+
+  const loadExisting = useCallback(async () => {
     if (!departmentId) return;
-    (async () => {
+    setLoading(true);
+    setPrefillFailed(false);
+    setErrorMessage(null);
+    try {
       const { data, error } = await client.GET('/tenant/departments/{departmentId}', {
         params: { path: { departmentId } },
       });
-      if (!error && data) {
-        setName(data.name ?? '');
+      if (error || !data) {
+        setPrefillFailed(true);
+        setErrorMessage('Could not load this department.');
+        return;
       }
+      setName(data.name ?? '');
+    } catch {
+      setPrefillFailed(true);
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
       setLoading(false);
-    })();
+    }
   }, [departmentId]);
 
+  useEffect(() => {
+    loadExisting();
+  }, [loadExisting]);
+
   async function handleSave() {
+    if (prefillFailed) {
+      setErrorMessage('Could not load this department. Retry before saving.');
+      return;
+    }
     if (!name.trim()) {
       setErrorMessage('Missing: Name.');
       return;
@@ -89,6 +115,13 @@ export function DepartmentCreateEditScreen({ route, navigation }: Props) {
       />
 
       {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
+      {/* The prefill is retryable from here — otherwise the
+          blocked Save above would be a dead end. */}
+      {prefillFailed ? (
+        <Pressable onPress={loadExisting} accessibilityRole="button" className="min-h-touch justify-center">
+          <Text className="text-label-lg text-link">Retry</Text>
+        </Pressable>
+      ) : null}
 
       {/* Edit shows a single full-width Save; Add shows Cancel + Add at
           flex 1 / flex 2. Both commit in navy — back-of-house. */}

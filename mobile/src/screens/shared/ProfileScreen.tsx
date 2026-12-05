@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
-import { DrawerActions } from '@react-navigation/native';
+import { DrawerActions, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Screen } from '../../components/Screen';
 import { Icon } from '../../components/Icon';
@@ -35,25 +35,58 @@ export function ProfileScreen({ navigation }: Props) {
   const { signOut } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await client.GET('/me/profile', {});
-    if (!error && data) {
+    setErrorMessage(null);
+    try {
+      const { data, error } = await client.GET('/me/profile', {});
+      if (error || !data) {
+        setErrorMessage('Could not load your profile.');
+        return;
+      }
       setProfile(data as Profile);
+    } catch {
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', load);
-    return unsubscribe;
-  }, [navigation, load]);
+  // useFocusEffect rather than a focus listener added in an effect, matching
+  // the other screens here: the callback also runs when the screen is
+  // already focused, which a listener for an event that already fired never
+  // does.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <Screen title="Profile" specRef="UI Design §4.10">
         <ActivityIndicator />
+      </Screen>
+    );
+  }
+
+  // Split out of the loading branch, which used to be `loading || !profile`
+  // — a failed request left `profile` null with `loading` false and parked
+  // the screen on that spinner permanently, with nothing said and no way
+  // back.
+  if (!profile) {
+    return (
+      <Screen title="Profile" specRef="UI Design §4.10">
+        <View className="gap-xs items-center p-md">
+          <Text className="text-body text-red-strong">
+            {errorMessage ?? 'Could not load your profile.'}
+          </Text>
+          <Pressable onPress={load} accessibilityRole="button" className="min-h-touch justify-center">
+            <Text className="text-label-lg text-link">Retry</Text>
+          </Pressable>
+        </View>
       </Screen>
     );
   }

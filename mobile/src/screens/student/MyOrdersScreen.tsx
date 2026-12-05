@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { DrawerActions } from '@react-navigation/native';
+import { DrawerActions, useFocusEffect } from '@react-navigation/native';
 import { Screen } from '../../components/Screen';
 import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../components/EmptyState';
@@ -44,20 +44,46 @@ export function MyOrdersScreen({ navigation }: Props) {
   const [view, setView] = useState<OrdersView>('upcoming');
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const load = useCallback(async (currentView: OrdersView) => {
     setLoading(true);
-    const { data, error } = await client.GET('/student/orders', { params: { query: { view: currentView } } });
-    if (!error && data) {
-      setOrders((data ?? []).filter((o): o is Order => Boolean(o.id && o.status)) as Order[]);
+    setErrorMessage(null);
+    try {
+      const { data, error } = await client.GET('/student/orders', { params: { query: { view: currentView } } });
+      if (error || !data) {
+        // Previously swallowed: a failed request left `orders` empty and
+        // rendered the same "No upcoming orders" as a diner who genuinely
+        // has none.
+        setErrorMessage('Could not load your orders.');
+        return;
+      }
+      setOrders(data.filter((o): o is Order => Boolean(o.id && o.status)) as Order[]);
+    } catch {
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => load(view));
-    return unsubscribe;
-  }, [navigation, load, view]);
+  /**
+   * Re-runs whenever `view` changes, which is the fix: tapping History used
+   * to only re-subscribe a focus listener, never fetch. Nothing refires
+   * `focus` on an already-focused screen, so `orders` kept whatever the
+   * one load at open had put there — the Upcoming result — and History
+   * rendered it, or rendered Upcoming's empty state when the diner's orders
+   * were all delivered. Both tabs then look broken from the diner's side.
+   *
+   * useFocusEffect rather than addListener('focus') so the callback also
+   * runs immediately when the screen is already focused; a listener added
+   * in an effect is never called for a focus that already happened. This is
+   * the convention the other list screens here already follow.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      load(view);
+    }, [load, view]),
+  );
 
   return (
     <Screen title="My Orders" scroll={false}>
@@ -100,6 +126,17 @@ export function MyOrdersScreen({ navigation }: Props) {
 
         {loading ? (
           <ActivityIndicator />
+        ) : errorMessage ? (
+          <View className="gap-xs items-center p-md">
+            <Text className="text-body text-red-strong">{errorMessage}</Text>
+            <Pressable
+              onPress={() => load(view)}
+              accessibilityRole="button"
+              className="min-h-touch justify-center"
+            >
+              <Text className="text-label-lg text-link">Retry</Text>
+            </Pressable>
+          </View>
         ) : orders.length === 0 ? (
           <EmptyState
             icon="🧾"

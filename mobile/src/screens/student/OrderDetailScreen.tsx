@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import RazorpayCheckout from 'react-native-razorpay';
@@ -82,12 +82,41 @@ export function OrderDetailScreen({ route, navigation }: Props) {
     navigation.popToTop();
   }, [navigation]);
 
+  /**
+   * Tracked in a ref, not state, because `load` is also the 5s poll below:
+   * a poll that fails over an already-rendered order must be ignored, not
+   * allowed to replace the order with an error screen. Keeping it out of
+   * state also keeps `load` out of the poll effect's dependency churn.
+   */
+  const hasOrderRef = useRef(false);
+  /** 'missing' only for a real 404 — see the note on the render branch. */
+  const [loadOutcome, setLoadOutcome] = useState<'ok' | 'missing' | 'failed'>('ok');
+
   const load = useCallback(async () => {
-    const { data, error } = await orderDetailClient.GET('/student/orders/{orderId}', { params: { path: { orderId } } });
-    if (!error && data) {
+    try {
+      const { data, error, response } = await orderDetailClient.GET('/student/orders/{orderId}', {
+        params: { path: { orderId } },
+      });
+      if (error || !data) {
+        // A 404 is the server's deliberate answer for a foreign or
+        // nonexistent order (it never returns 403, so cross-student access
+        // reveals nothing). Anything else is a failure to load an order
+        // that may well exist.
+        if (!hasOrderRef.current) {
+          setLoadOutcome(response?.status === 404 ? 'missing' : 'failed');
+        }
+        return;
+      }
+      hasOrderRef.current = true;
+      setLoadOutcome('ok');
       setOrder(data as OrderDetail);
+    } catch {
+      if (!hasOrderRef.current) {
+        setLoadOutcome('failed');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [orderId]);
 
   useEffect(() => {
@@ -146,10 +175,22 @@ export function OrderDetailScreen({ route, navigation }: Props) {
     return <Screen title="Order Detail" specRef="UI Design §4.14" />;
   }
 
+  // "Order not found." used to be shown for ANY failed load, telling a
+  // diner their paid-for order no longer exists because a request timed
+  // out. It is now reserved for the 404 that actually means it.
   if (!order) {
     return (
       <Screen title="Order Detail" specRef="UI Design §4.14">
-        <Text className="text-body text-red-strong">Order not found.</Text>
+        {loadOutcome === 'missing' ? (
+          <Text className="text-body text-red-strong">Order not found.</Text>
+        ) : (
+          <View className="gap-xs items-center p-md">
+            <Text className="text-body text-red-strong">Could not load this order.</Text>
+            <Pressable onPress={load} accessibilityRole="button" className="min-h-touch justify-center">
+              <Text className="text-label-lg text-link">Retry</Text>
+            </Pressable>
+          </View>
+        )}
       </Screen>
     );
   }

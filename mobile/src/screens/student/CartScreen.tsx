@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import RazorpayCheckout from 'react-native-razorpay';
@@ -37,15 +37,35 @@ export function CartScreen({ navigation }: Props) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [unavailableIds, setUnavailableIds] = useState<string[]>([]);
 
-  useEffect(() => {
-    (async () => {
+  /**
+   * The cart's lines are the intersection of this list and the locally held
+   * quantities, so a failed load used to collapse a full cart to zero lines
+   * and render "Your cart is empty" — the diner's items appear to have been
+   * thrown away. `loadFailed` keeps that case distinct from a genuinely
+   * empty cart.
+   */
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const loadProducts = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
       const { data, error } = await client.GET('/student/products', {});
-      if (!error && data) {
-        setProducts(data.filter((p): p is Product => Boolean(p.id && p.name)) as Product[]);
+      if (error || !data) {
+        setLoadFailed(true);
+        return;
       }
+      setProducts(data.filter((p): p is Product => Boolean(p.id && p.name)) as Product[]);
+    } catch {
+      setLoadFailed(true);
+    } finally {
       setLoading(false);
-    })();
+    }
   }, []);
+
+  useEffect(() => {
+    loadProducts();
+  }, [loadProducts]);
 
   const lines = products
     .filter((p) => (quantities[p.id] ?? 0) > 0)
@@ -131,6 +151,24 @@ export function CartScreen({ navigation }: Props) {
 
   if (loading) {
     return <Screen title="Cart" specRef="UI Design §4.6" />;
+  }
+
+  // Before the empty-cart branch: without the menu there is no way to know
+  // whether the cart is empty, so saying so would be a guess.
+  if (loadFailed) {
+    return (
+      <Screen title="Cart" specRef="UI Design §4.6">
+        <View className="gap-xs items-center p-md">
+          <Text className="text-body text-red-strong">Could not load your cart.</Text>
+          <Text className="text-caption text-text-secondary">
+            Your items are still here — check your connection and try again.
+          </Text>
+          <Pressable onPress={loadProducts} accessibilityRole="button" className="min-h-touch justify-center">
+            <Text className="text-label-lg text-link">Retry</Text>
+          </Pressable>
+        </View>
+      </Screen>
+    );
   }
 
   if (lines.length === 0) {
