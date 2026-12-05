@@ -8,6 +8,34 @@ import { DevicesService } from '../devices/devices.service';
 const FIREBASE_APP_NAME = 'genzfeast-fcm';
 
 /**
+ * Who gets called to the kitchen. `company_admin` is included alongside
+ * `company_staff` because in a small canteen the admin IS the person behind
+ * the counter — and an admin who finds it noisy can mute the channel from
+ * Android's own notification settings, which a staff member who needs it
+ * cannot undo for themselves.
+ */
+const STAFF_ALERT_ROLES = ['company_staff', 'company_admin'];
+
+/**
+ * Must match `CHANNEL_ID` in mobile/src/notifications/newOrderNotifications.ts
+ * and the res/raw filename respectively. See sendNewOrderToStaff on why
+ * both are sent and why the channel id is versioned.
+ */
+const NEW_ORDER_CHANNEL_ID = 'new-orders-v1';
+const NEW_ORDER_SOUND = 'new_order';
+
+/**
+ * A SEPARATE channel, not the new-order one with a different sound.
+ * Android binds sound to the channel, so sharing a channel would mean both
+ * events played the same tone — and staff hearing the phone from across a
+ * kitchen must be able to tell "start cooking" from "stop cooking" without
+ * walking over to read it. A separate channel also lets them tune or mute
+ * the two independently.
+ */
+const ORDER_CANCELLED_CHANNEL_ID = 'order-cancelled-v1';
+const ORDER_CANCELLED_SOUND = 'order_cancelled';
+
+/**
  * Real Firebase Cloud Messaging delivery for specs/003-forgot-password-otp-reset's
  * FR-003 — the only NotificationPort call site that exists in this codebase
  * so far. NotificationsModule only provides this adapter when
@@ -134,6 +162,102 @@ export class FcmNotificationAdapter extends NotificationPort {
   }
 
   /**
+   * The staff alert. Three things make this message different from every
+   * other send here, all of them so it can interrupt someone who is working:
+   *
+   *  - `channel_id` must name the mobile app's own high-importance
+   *    `new-orders-v1` channel. Android 8+ takes sound, vibration and
+   *    heads-up behaviour from the CHANNEL, not from the payload, so a
+   *    message without this lands on the default channel and plays the
+   *    ordinary notification tone — the custom sound would simply never be
+   *    heard. The id is duplicated between here and
+   *    mobile/src/notifications/newOrderNotifications.ts because FCM has no
+   *    way to share a constant across the two; if that file bumps to -v2,
+   *    this must follow in the same change.
+   *  - `sound` is for Android 7 and below, which has no channels and reads
+   *    the per-message value instead. Named without its file extension, as
+   *    Android expects.
+   *  - `notification_priority`/`priority` high, so it is delivered
+   *    immediately rather than batched into a doze window — the whole point
+   *    is that it arrives while the food still needs cooking.
+   */
+  async sendNewOrderToStaff(
+    companyId: string,
+    orderId: string,
+    reference: string,
+    itemCount: number,
+  ): Promise<{ sent: boolean }> {
+    const tokens = await this.devicesService.listTokensForCompanyRoles(companyId, STAFF_ALERT_ROLES);
+    if (tokens.length === 0) {
+      this.logger.warn(`No registered staff devices for company ${companyId} — new-order push not delivered (order ${orderId})`);
+      return { sent: false };
+    }
+
+    const items = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
+    const { successCount } = await this.sendMulticast(`company ${companyId} staff`, tokens, {
+      tokens,
+      notification: {
+        title: 'New order received',
+        body: `Order ${reference} · ${items} · ready to prepare`,
+      },
+      data: { type: 'new_order', order_id: orderId },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: NEW_ORDER_CHANNEL_ID,
+          sound: NEW_ORDER_SOUND,
+          priority: 'high',
+          defaultVibrateTimings: false,
+          vibrateTimingsMillis: [0, 250, 400, 250],
+        },
+      },
+    });
+
+    return { sent: successCount > 0 };
+  }
+
+  /** The cancellation counterpart — see sendNewOrderToStaff for why each
+      Android field is set the way it is. */
+  async sendOrderCancelledToStaff(
+    companyId: string,
+    orderId: string,
+    reference: string,
+    itemCount: number,
+  ): Promise<{ sent: boolean }> {
+    const tokens = await this.devicesService.listTokensForCompanyRoles(companyId, STAFF_ALERT_ROLES);
+    if (tokens.length === 0) {
+      this.logger.warn(
+        `No registered staff devices for company ${companyId} — order-cancelled push not delivered (order ${orderId})`,
+      );
+      return { sent: false };
+    }
+
+    const items = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
+    const { successCount } = await this.sendMulticast(`company ${companyId} staff`, tokens, {
+      tokens,
+      notification: {
+        title: 'Order cancelled',
+        body: `Order ${reference} · ${items} · stop preparing`,
+      },
+      data: { type: 'order_cancelled', order_id: orderId },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: ORDER_CANCELLED_CHANNEL_ID,
+          sound: ORDER_CANCELLED_SOUND,
+          priority: 'high',
+          defaultVibrateTimings: false,
+          // Three short pulses against the new-order alert's two long ones
+          // — distinguishable by feel, not just by sound.
+          vibrateTimingsMillis: [0, 150, 150, 150, 150, 150],
+        },
+      },
+    });
+
+    return { sent: successCount > 0 };
+  }
+
+  /**
    * specs/014-msg91-sms-otp-mobile-verification FR-007. Deliberately a
    * single raw-token `send()`, not `sendMulticast` — this targets exactly
    * the one device the mobile client supplied its own `fcm_token` from,
@@ -170,8 +294,10 @@ export class FcmNotificationAdapter extends NotificationPort {
     }
   }
 
+  /** `subject` appears in failure logs only — a user id, or a description
+      of the audience for a fan-out that isn't keyed to one user. */
   private async sendMulticast(
-    userId: string,
+    subject: string,
     tokens: string[],
     message: MulticastMessage,
   ): Promise<{ successCount: number }> {
@@ -181,7 +307,7 @@ export class FcmNotificationAdapter extends NotificationPort {
         if (result.success) {
           return undefined;
         }
-        this.logger.warn(`FCM send failed for a device of user ${userId}: ${result.error?.message}`);
+        this.logger.warn(`FCM send failed for a device of ${subject}: ${result.error?.message}`);
         // A dead token is permanently unusable — stop sending to it, the
         // same "supersede the stale one" spirit data-model.md's upsert
         // already applies at registration time.

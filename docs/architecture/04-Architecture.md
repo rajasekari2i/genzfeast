@@ -159,7 +159,10 @@ Student App            NestJS API                 Razorpay            PostgreSQL
     │                         ├── ignore if this attempt is already resolved│
     │             success ────├── order_placed + payment_status=success    │
     │                         │   + generate the 6-digit pickup code ──────►│
-    │                         ├── best-effort FCM "order ready" push       │
+    │                         ├── best-effort FCM "order confirmed" push │
+    │                         ├── best-effort FCM "new order" push to      │
+    │                         │   every active company_staff/company_admin │
+    │                         │   device in the tenant (custom alert sound)│
     │             failure ────├── payment_failed (only if this is the      │
     │                         │   CURRENT attempt) ────────────────────────►│
     │                         ├── DB trigger writes audit_logs rows ───────►│
@@ -181,6 +184,7 @@ Three distinct codes, three distinct rules. Mixing them up is the easiest mistak
 
 | Code | Format | Storage | Channel | Fallback |
 |---|---|---|---|---|
+| **New order (staff alert)** | n/a — carries no code | n/a | **FCM only**, to every active `company_staff`/`company_admin` device in the tenant | Fired on the payment-success transition, so staff learn an order needs cooking without watching the screen. The only push with a custom sound + vibration: its own high-importance `new-orders-v1` channel, sound at `mobile/android/app/src/main/res/raw/new_order.wav`. Best-effort — Incoming Orders still reloads on focus |
 | **Order pickup** | 6-digit numeric | **Plaintext** in `orders.otp` — deliberate: the diner must be able to re-read it until pickup, which a hash makes impossible | **FCM only, always** | Always visible in-app; pickup never depends on the push arriving |
 | **Forgot password** | 6-char alphanumeric, ambiguous characters (`0/O`, `1/I/L`) excluded | SHA-256 hash in `users.reset_password_otp` + expiry + attempt counter | **MSG91 SMS if the user's Company has `is_sms = true`, else FCM push** | SMS failure falls back to FCM push |
 | **Mobile verification** | 6-digit numeric | SHA-256 hash in `mobile_verifications` (pre-account — no `users` row exists yet) | Same per-Company `is_sms` routing | **None by design** — a send failure is surfaced as an error, because registration can depend on it |

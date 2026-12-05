@@ -207,7 +207,10 @@ export interface components {
         };
         /** @description Any subset of these fields; department is rejected for non-Student roles */
         ProfileUpdateRequest: {
-            /** @description The caller's own display name. Accepted for every role. Username and Category remain read-only and are rejected outright. */
+            /**
+             * @description The caller's own display name. Accepted for every role. Letters and spaces only, starting and ending with a letter — the same rule StudentRegisterRequest holds a self-registering student to, and enforced server-side, not merely documented. Username and Category remain read-only and are rejected outright.
+             * @example Priya Raman
+             */
             name?: string;
             /** Format: email */
             email?: string;

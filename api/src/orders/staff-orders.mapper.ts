@@ -48,8 +48,18 @@ export interface StaffOrderHistoryResponse {
  * Payment feature (specs/006) is free to add a real order-number column
  * later without this feature needing a contract change.
  */
-function toReference(orderId: string): string {
+export function toReference(orderId: string): string {
   return orderId.slice(0, 8).toUpperCase();
+}
+
+/**
+ * Exported alongside toReference because the staff new-order push names the
+ * order and counts its items too, and both must say exactly what the
+ * Incoming Orders queue says — a push reading "Order 4F2A1B9C · 3 items"
+ * next to a row that disagrees is worse than no push at all.
+ */
+export function toItemCount(items: unknown): number {
+  return toStaffOrderItems(items).reduce((sum, item) => sum + item.quantity, 0);
 }
 
 function toStaffOrderItems(items: unknown): StaffOrderItem[] {
@@ -70,7 +80,7 @@ export function toStaffOrderSummaryResponse(order: Order): StaffOrderSummaryResp
   return {
     id: order.id,
     reference: toReference(order.id),
-    item_count: toStaffOrderItems(order.items).reduce((sum, item) => sum + item.quantity, 0),
+    item_count: toItemCount(order.items),
     total_amount: order.totalAmount,
     placed_at: order.createdAt.toISOString(),
     status: order.status,
@@ -92,7 +102,7 @@ export function toStaffOrderHistoryResponse(order: Order): StaffOrderHistoryResp
   return {
     id: order.id,
     reference: toReference(order.id),
-    item_count: toStaffOrderItems(order.items).reduce((sum, item) => sum + item.quantity, 0),
+    item_count: toItemCount(order.items),
     total_amount: order.totalAmount,
     placed_at: order.createdAt.toISOString(),
     // Nullable in the schema, so not assumed: an order delivered before

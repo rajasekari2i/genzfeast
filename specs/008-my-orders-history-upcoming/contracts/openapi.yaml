@@ -33,9 +33,13 @@ paths:
             type: string
             enum: [upcoming, history]
           description: >
-            upcoming = payment_pending/order_placed only;
-            history = delivered/payment_failed/cancelled only.
-            Both sorted most-recently-placed-first (research.md §2).
+            upcoming = payment_pending/order_placed/order_ready — the
+            orders the diner is still waiting on. history = everything
+            else, as the complement of that list rather than a second
+            allow-list: delivered, payment_failed, cancelled, and any
+            status a later feature introduces. The two views therefore
+            partition the diner's orders, and none can be invisible in
+            both. Both sorted most-recently-placed-first (research.md §2).
       responses:
         "200":
           description: The student's own orders, filtered and sorted per `view`

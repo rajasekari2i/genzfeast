@@ -93,6 +93,17 @@ const envSchema = z.object({
    * only to render the line before checkout.
    */
   ORDER_PROCESSING_FEE_PAISE: z.coerce.number().int().nonnegative().default(0),
+  /**
+   * How long after placing an order a diner may still cancel it. Default
+   * 300s (5 minutes). Seconds rather than minutes to match every other
+   * duration here (JWT_ACCESS_TOKEN_TTL_SECONDS), and so a deployment can
+   * tighten it below a minute without a code change.
+   *
+   * Set it to 0 to switch diner-initiated cancellation off entirely: the
+   * window closes the instant the order is placed, the mobile app never
+   * shows the cancel control, and the endpoint refuses every call.
+   */
+  ORDER_CANCELLATION_WINDOW_SECONDS: z.coerce.number().int().nonnegative().default(300),
   // Resend-cooldown for the mobile-verification send endpoint only (real
   // SMS spend per call) — no throttling infrastructure exists in this
   // codebase, so this bounds spend per number without adding any.

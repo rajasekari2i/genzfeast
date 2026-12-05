@@ -4,8 +4,13 @@ import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { TenantContext, TenantPrismaService } from '../common/prisma/tenant-prisma.service';
 import { RazorpayService } from '../payments/razorpay.service';
+import { NotificationPort } from '../notifications/notification.port';
+// Pure derivations shared with the staff queue, so a cancellation alert
+// names the order exactly as the row staff are about to lose does.
+import { toItemCount, toReference } from './staff-orders.mapper';
 import { PlaceOrderRequestDto } from './dto/place-order.dto';
 import {
+  CANCELLABLE_STATUSES,
   OrderDetailResponse,
   OrderItemSnapshot,
   OrderResponse,
@@ -18,17 +23,28 @@ import {
 
 const UNRESOLVED_STATUSES = ['payment_pending', 'payment_failed'];
 
+/**
+ * "5 minutes" / "90 seconds" — whatever the deployment actually configured,
+ * phrased for a diner rather than echoing a raw seconds count at them.
+ */
+function describeWindow(seconds: number): string {
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  }
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
+}
+
 /** specs/008-my-orders-history-upcoming research.md §1/§4 — a query-param filter, not separate endpoints. */
 export type OrdersView = 'upcoming' | 'history';
-const VIEW_STATUS_FILTERS: Record<OrdersView, string[]> = {
-  // order_ready belongs here, not in history: the food is waiting on the
-  // counter, which is the most "upcoming" an order ever gets.
-  upcoming: ['payment_pending', 'order_placed', 'order_ready'],
-  // 'cancelled' included for schema completeness — no flow in this
-  // platform ever produces it in V1 (research.md §4), so it never actually
-  // matches a row; kept so a future cancellation feature needs no edit here.
-  history: ['delivered', 'payment_failed', 'cancelled'],
-};
+
+/**
+ * The one status list the two views are built from: an order the diner is
+ * still waiting on. `order_ready` belongs here, not in history — the food
+ * is waiting on the counter, which is the most "upcoming" an order ever
+ * gets.
+ */
+const UPCOMING_STATUSES = ['payment_pending', 'order_placed', 'order_ready'];
 
 /** Shape matches contracts/openapi.yaml's UnavailableItemsError — HttpExceptionFilter preserves extra fields on a non-string exception response. */
 export class UnavailableItemsException extends ConflictException {
@@ -54,6 +70,11 @@ export class StudentOrdersService {
     private readonly tenantPrisma: TenantPrismaService,
     private readonly razorpayService: RazorpayService,
     private readonly configService: ConfigService,
+    // NotificationsModule is already imported by OrdersModule for
+    // StaffOrdersService's order-ready push, so this resolves without a
+    // module change — see that module's own note on why a missing import
+    // here fails at boot rather than at compile time.
+    private readonly notificationPort: NotificationPort,
   ) {}
 
   /** FR-001/FR-002: every non-removed product, sold-out ones included and clearly flagged. */
@@ -75,6 +96,15 @@ export class StudentOrdersService {
     }));
   }
 
+  /**
+   * ORDER_CANCELLATION_WINDOW_SECONDS, read per call rather than cached:
+   * it is cheap, and a cached copy would quietly ignore a config change
+   * until the process restarted. 0 means the feature is off.
+   */
+  private get cancellationWindowSeconds(): number {
+    return this.configService.get<number>('ORDER_CANCELLATION_WINDOW_SECONDS') ?? 0;
+  }
+
   /** `view` omitted preserves specs/006's original unfiltered behavior (research.md §1). */
   async listOrders(ctx: TenantContext, view?: OrdersView): Promise<OrderResponse[]> {
     const orders = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
@@ -82,12 +112,127 @@ export class StudentOrdersService {
         where: {
           userId: ctx.userId as string,
           companyId: ctx.companyId as string,
-          ...(view && { status: { in: VIEW_STATUS_FILTERS[view] } }),
+          // History is the COMPLEMENT of upcoming, not a second allow-list.
+          // It used to be ['delivered', 'payment_failed', 'cancelled'], which
+          // meant any status in neither list — a legacy value, or one a
+          // later feature introduces before someone remembers to edit this
+          // line — was invisible in BOTH tabs. An order the diner placed
+          // must always be somewhere. `cancelled` is now covered for free,
+          // as is anything else that is not still in flight.
+          ...(view && {
+            status: view === 'upcoming' ? { in: UPCOMING_STATUSES } : { notIn: UPCOMING_STATUSES },
+          }),
         },
         orderBy: { createdAt: 'desc' },
       }),
     );
-    return orders.map(toOrderResponse);
+    return orders.map((order) => toOrderResponse(order, this.cancellationWindowSeconds));
+  }
+
+  /**
+   * Diner-initiated cancellation, within ORDER_CANCELLATION_WINDOW_SECONDS
+   * of placing. This reopens what BRD §11 recorded as a closed V1 boundary
+   * — `cancelled` had existed in the schema and in My Orders' History
+   * filter since specs/006 with nothing able to write it.
+   *
+   * Three refusals, each a 409 with its own message, because the diner can
+   * act on the difference:
+   *   - past the window   the one the product rule is about
+   *   - wrong status      already cooked (order_ready) or handed over
+   *   - already cancelled pressing twice, or two devices at once
+   *
+   * A 404 (never 403) for someone else's order, matching getOrder — a
+   * stranger's order id must not be confirmable by probing this endpoint.
+   *
+   * NOT a refund. The order may well be paid for (order_placed means the
+   * webhook cleared it), and this platform has no automated refund path in
+   * V1 — `payment_status` is deliberately left as it was, so the row still
+   * records that money moved, and the audit event is what a human
+   * reconciles against Razorpay's dashboard. Cancelling does not make the
+   * diner whole on its own, and nothing here pretends otherwise.
+   */
+  async cancelOrder(ctx: TenantContext, orderId: string): Promise<OrderResponse> {
+    const windowSeconds = this.cancellationWindowSeconds;
+
+    const order = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
+      tx.order.findFirst({ where: { id: orderId, userId: ctx.userId as string, companyId: ctx.companyId as string } }),
+    );
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.status === 'cancelled') {
+      throw new ConflictException('This order has already been cancelled.');
+    }
+    if (!CANCELLABLE_STATUSES.includes(order.status)) {
+      throw new ConflictException('This order can no longer be cancelled — it is already being handed over.');
+    }
+
+    // The window check is here and not in the RLS policy: it is a product
+    // rule read from configuration, not an invariant of the data. The
+    // message states the configured window rather than a hard-coded "5
+    // minutes", so it can never contradict what the deployment allows.
+    const deadline = order.createdAt.getTime() + windowSeconds * 1000;
+    if (windowSeconds <= 0 || Date.now() > deadline) {
+      throw new ConflictException(
+        `An order can only be cancelled within ${describeWindow(windowSeconds)} of placing it.`,
+      );
+    }
+
+    const cancelled = await this.tenantPrisma.runInTenantContext(ctx, async (tx) => {
+      // Re-checked atomically against the same status list, exactly as
+      // retryPayment does: a webhook or a staff "ready" can move the order
+      // between the read above and this write, and without the guard
+      // Prisma throws an unhandled P2025 instead of a proper 409.
+      let row;
+      try {
+        row = await tx.order.update({
+          where: { id: order.id, status: { in: CANCELLABLE_STATUSES } },
+          data: { status: 'cancelled', updatedBy: ctx.userId },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException('This order can no longer be cancelled — it is already being handed over.');
+        }
+        throw error;
+      }
+      await tx.orderAuditLog.create({
+        data: {
+          orderId: row.id,
+          companyId: row.companyId,
+          eventType: 'order_cancelled_by_diner',
+          performedBy: ctx.userId,
+        },
+      });
+      return row;
+    });
+
+    // Staff are told only when there was something for them to stop doing.
+    // A never-paid order (payment_pending/payment_failed) never reached the
+    // Incoming Orders queue, so an alert about it would be noise — and a
+    // noisy alert is one staff learn to ignore.
+    if (order.status === 'order_placed') {
+      const { sent } = await this.notificationPort
+        .sendOrderCancelledToStaff(
+          cancelled.companyId,
+          cancelled.id,
+          toReference(cancelled.id),
+          toItemCount(cancelled.items),
+        )
+        .catch(() => ({ sent: false }));
+
+      await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
+        tx.orderAuditLog.create({
+          data: {
+            orderId: cancelled.id,
+            companyId: cancelled.companyId,
+            eventType: sent ? 'order_cancelled_notification_sent' : 'order_cancelled_notification_failed',
+            performedBy: ctx.userId,
+          },
+        }),
+      );
+    }
+
+    return toOrderResponse(cancelled, windowSeconds);
   }
 
   /** 404 (never 403) for a foreign/nonexistent order, so cross-student access reveals nothing (FR-013/FR-017). */
@@ -98,7 +243,7 @@ export class StudentOrdersService {
     if (!order) {
       throw new NotFoundException('Order not found');
     }
-    return toOrderDetailResponse(order);
+    return toOrderDetailResponse(order, this.cancellationWindowSeconds);
   }
 
   /**
@@ -122,7 +267,7 @@ export class StudentOrdersService {
       }),
     );
     if (existing) {
-      return { order: toOrderWithPaymentSessionResponse(existing), created: false };
+      return { order: toOrderWithPaymentSessionResponse(existing, this.cancellationWindowSeconds), created: false };
     }
 
     const productIds = dto.items.map((item) => item.product_id);
@@ -188,7 +333,7 @@ export class StudentOrdersService {
       return order;
     });
 
-    return { order: toOrderWithPaymentSessionResponse(created), created: true };
+    return { order: toOrderWithPaymentSessionResponse(created, this.cancellationWindowSeconds), created: true };
   }
 
   /**
@@ -256,6 +401,6 @@ export class StudentOrdersService {
       return row;
     });
 
-    return toOrderWithPaymentSessionResponse(updated);
+    return toOrderWithPaymentSessionResponse(updated, this.cancellationWindowSeconds);
   }
 }

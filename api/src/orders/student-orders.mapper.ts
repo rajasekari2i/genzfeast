@@ -20,12 +20,42 @@ export interface ProductForBrowsingResponse {
   is_soldout: boolean;
 }
 
+/**
+ * Which statuses a diner may still cancel from. order_ready and delivered
+ * are absent deliberately: by then the food exists, and in the order_ready
+ * case staff have already been told to put it on the counter. The same
+ * list is enforced independently by the `student_cancel_own_orders` RLS
+ * policy (migration 20261205000000).
+ */
+export const CANCELLABLE_STATUSES = ['payment_pending', 'payment_failed', 'order_placed'];
+
+/**
+ * The deadline, or null when this order can never be cancelled. Returning
+ * an absolute instant rather than a remaining-seconds number is what keeps
+ * the rule in one place: the client renders its control while this is in
+ * the future, and does not reimplement the window, read the config, or
+ * trust its own clock against the server's.
+ */
+function toCancellableUntil(order: Order, windowSeconds: number): string | null {
+  if (windowSeconds <= 0 || !CANCELLABLE_STATUSES.includes(order.status)) {
+    return null;
+  }
+  return new Date(order.createdAt.getTime() + windowSeconds * 1000).toISOString();
+}
+
 /** Wire shape of contracts/openapi.yaml's Order schema (list view). */
 export interface OrderResponse {
   id: string;
   status: string;
   total_amount: number;
   placed_at: string;
+  /**
+   * When the diner's own cancel window closes, or null if this order is
+   * not cancellable at all. Past this instant the server refuses to
+   * cancel, so a client showing the control past it is showing a button
+   * that cannot work.
+   */
+  cancellable_until: string | null;
 }
 
 /** Wire shape of contracts/openapi.yaml's OrderDetail schema (specs/006, extended by specs/008 research.md §3). */
@@ -81,18 +111,19 @@ function toOrderItems(items: unknown): OrderItemSnapshot[] {
   );
 }
 
-export function toOrderResponse(order: Order): OrderResponse {
+export function toOrderResponse(order: Order, cancellationWindowSeconds: number): OrderResponse {
   return {
     id: order.id,
     status: order.status,
     total_amount: order.totalAmount,
     placed_at: order.createdAt.toISOString(),
+    cancellable_until: toCancellableUntil(order, cancellationWindowSeconds),
   };
 }
 
-export function toOrderDetailResponse(order: Order): OrderDetailResponse {
+export function toOrderDetailResponse(order: Order, cancellationWindowSeconds: number): OrderDetailResponse {
   return {
-    ...toOrderResponse(order),
+    ...toOrderResponse(order, cancellationWindowSeconds),
     items: toOrderItems(order.items),
     processing_fee: order.processingFee,
     items_total: order.totalAmount - order.processingFee,
@@ -102,9 +133,12 @@ export function toOrderDetailResponse(order: Order): OrderDetailResponse {
   };
 }
 
-export function toOrderWithPaymentSessionResponse(order: Order): OrderWithPaymentSessionResponse {
+export function toOrderWithPaymentSessionResponse(
+  order: Order,
+  cancellationWindowSeconds: number,
+): OrderWithPaymentSessionResponse {
   return {
-    ...toOrderResponse(order),
+    ...toOrderResponse(order, cancellationWindowSeconds),
     payment_session: { gateway_ref: order.paymentGatewayRef },
   };
 }

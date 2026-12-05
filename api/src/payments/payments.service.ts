@@ -3,6 +3,9 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { TenantContext, TenantPrismaService } from '../common/prisma/tenant-prisma.service';
 import { RazorpayService } from './razorpay.service';
 import { NotificationPort } from '../notifications/notification.port';
+// Pure derivations, no DI — imported so the staff push names the order and
+// counts its items exactly as the Incoming Orders queue does.
+import { toItemCount, toReference } from '../orders/staff-orders.mapper';
 
 /**
  * The payment webhook has no user session at all — it's a server-to-server
@@ -55,6 +58,8 @@ interface SuccessTransition {
   success: true;
   userId: string;
   orderId: string;
+  /** Total quantity across the order's lines — what the staff alert says. */
+  itemCount: number;
   companyId: string;
   otp: string;
 }
@@ -156,7 +161,14 @@ export class PaymentsService {
           await tx.orderAuditLog.create({
             data: { orderId: order.id, companyId: order.companyId, eventType: 'payment_succeeded', performedBy: null },
           });
-          return { success: true, userId: updated.userId, orderId: updated.id, companyId: updated.companyId, otp };
+          return {
+            success: true,
+            userId: updated.userId,
+            orderId: updated.id,
+            companyId: updated.companyId,
+            otp,
+            itemCount: toItemCount(updated.items),
+          };
         }
 
         const shouldFinalizeFailure = attempt.isCurrent && order.status === 'payment_pending';
@@ -210,6 +222,31 @@ export class PaymentsService {
           orderId: transition.orderId,
           companyId: transition.companyId,
           eventType: sent ? 'order_confirmed_notification_sent' : 'order_confirmed_notification_failed',
+          performedBy: null,
+        },
+      }),
+    );
+
+    // The other half of this moment: the diner has been told their payment
+    // cleared, and now the kitchen has to be told there is food to cook.
+    // Same transition, same best-effort contract, and awaited separately
+    // from the diner's push so neither one's failure can suppress the
+    // other — nor reach the webhook's response (FR-006).
+    const { sent: staffSent } = await this.notificationPort
+      .sendNewOrderToStaff(
+        transition.companyId,
+        transition.orderId,
+        toReference(transition.orderId),
+        transition.itemCount,
+      )
+      .catch(() => ({ sent: false }));
+
+    await this.tenantPrisma.runInTenantContext(PAYMENT_SERVICE_CONTEXT, (tx) =>
+      tx.orderAuditLog.create({
+        data: {
+          orderId: transition.orderId,
+          companyId: transition.companyId,
+          eventType: staffSent ? 'new_order_staff_notification_sent' : 'new_order_staff_notification_failed',
           performedBy: null,
         },
       }),

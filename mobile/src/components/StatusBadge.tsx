@@ -10,10 +10,9 @@ import { resolveStatus } from '../theme/statusColors';
  * the shared accent families, so a badge can never drift from an icon tile
  * or product tint of the same family (research R4).
  *
- * Accepts any string: a status outside the four designed values renders in
- * the neutral family with its raw value as the label rather than a blank
- * badge (contract G6). The order lifecycle defines `cancelled`, which no
- * code path currently sets.
+ * Accepts any string: a status outside the designed values renders in the
+ * neutral family with its raw value as the label rather than a blank badge
+ * (contract G6).
  */
 export function StatusBadge({ status }: { status: string }) {
   const { soft, strong, dot, label } = resolveStatus(status);

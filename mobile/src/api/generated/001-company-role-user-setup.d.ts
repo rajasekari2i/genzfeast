@@ -34,7 +34,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a company AND its first Company Admin (System Admin only). The admin is derived from the company's own contact details — contact_person as the name, mobile as the username, email as the email, and the request's own `gender` (the one body field that is not a Company attribute) — and its password is GENERATED, returned once as `admin.temporary_password`, and never retrievable again. Both rows are written in one transaction, so a company is never left with no way to log into it. Roles are global and seeded once platform-wide, not per-company. */
+        /**
+         * Create a company AND its first Company Admin (System Admin only). The admin is derived from the company's own contact details — contact_person as the name, mobile as the username, email as the email, and the request's own `gender` (the one body field that is not a Company attribute) — and its password is GENERATED, returned once as `admin.temporary_password`, and never retrievable again. Both rows are written in one transaction, so a company is never left with no way to log into it. Roles are global and seeded once platform-wide, not per-company.
+         *     The same transaction also seeds the company's starting Categories ("Student", "Teaching Staff", "Non-Teaching Staff"). Without at least one, the tenant cannot accept a student registration at all — `category_id` is required there, and GET /auth/register/options would return an empty list. They are a starting point, not a fixed set: the Company Admin can rename, extend or soft-delete them from /tenant/categories. Departments are deliberately NOT seeded — they are the canteen's own academic departments and are optional at registration.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -1477,6 +1480,10 @@ export interface components {
             company_id?: string;
         };
         StudentRegisterRequest: {
+            /**
+             * @description Letters and spaces only, starting and ending with a letter. Enforced server-side, not merely documented: digits or punctuation here are a typo or a value stuffed into the wrong field, and the same string is rendered on order/pickup screens and in SMS copy.
+             * @example Priya Raman
+             */
             name: string;
             /**
              * @description Mobile number — exactly 10 digits. Enforced, not merely documented: this is the login identifier AND the number MSG91 delivers a password-reset OTP to, so a non-numeric value produces an account that can never recover its password. Same rule as StudentRegisterRequest, which has always held self-registering students to it.
