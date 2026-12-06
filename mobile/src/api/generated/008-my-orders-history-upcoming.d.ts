@@ -15,7 +15,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description upcoming = payment_pending/order_placed only; history = delivered/payment_failed/cancelled only. Both sorted most-recently-placed-first (research.md §2). */
+                    /** @description upcoming = payment_pending/order_placed/order_ready — the orders the diner is still waiting on. history = everything else, as the complement of that list rather than a second allow-list: delivered, payment_failed, cancelled, and any status a later feature introduces. The two views therefore partition the diner's orders, and none can be invisible in both. Both sorted most-recently-placed-first (research.md §2). */
                     view?: "upcoming" | "history";
                 };
                 header?: never;
@@ -103,10 +103,16 @@ export interface components {
             /** Format: uuid */
             id?: string;
             /** @enum {string} */
-            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered";
+            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled";
             total_amount?: number;
             /** Format: date-time */
             placed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the diner's own cancel window closes, or null if this order can never be cancelled (already order_ready, delivered or cancelled — or the deployment has the window switched off with ORDER_CANCELLATION_WINDOW_SECONDS=0).
+             *     An absolute instant rather than a remaining-seconds count, so the window rule lives server-side only: a client shows its cancel control while this is in the future and never reimplements the rule or reads the config. Past this instant the server refuses, so a control still shown past it is a button that cannot work.
+             */
+            cancellable_until?: string | null;
         };
         OrderDetail: components["schemas"]["Order"] & {
             /**

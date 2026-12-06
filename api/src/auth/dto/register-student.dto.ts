@@ -9,8 +9,20 @@ import { IsEmail, IsIn, IsOptional, IsString, IsUUID, Matches, MinLength } from 
  * submitting Company's branded app build.
  */
 export class RegisterStudentDto {
+  /**
+   * Letters and spaces only. A registrant's name is a person's name, not a
+   * free-text field: digits and punctuation here are either a typo or
+   * someone stuffing another value into the field, and the same string is
+   * later rendered on order/pickup screens and in SMS copy. Interior
+   * spaces are allowed so multi-part names pass, but the value must start
+   * and end with a letter — that is what rejects a whitespace-only name,
+   * which @MinLength(1) alone lets through.
+   */
   @IsString()
   @MinLength(1)
+  @Matches(/^[A-Za-z]+(?: +[A-Za-z]+)*$/, {
+    message: 'name must contain letters and spaces only',
+  })
   name!: string;
 
   /** Mobile number (UI Design §4.1: numeric, 10 digits). */

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { DrawerActions } from '@react-navigation/native';
+import { DrawerActions, useFocusEffect } from '@react-navigation/native';
 import { Screen } from '../../components/Screen';
 import { AdminPageHeader } from '../../components/AdminPageHeader';
 import { Icon } from '../../components/Icon';
@@ -88,15 +88,20 @@ export function IncomingOrdersScreen({ navigation }: Props) {
     setMarkingId(null);
   }
 
-  useEffect(() => {
-    load();
-    // SC-001: reappear without a manual refresh beyond normal app use —
-    // simplest implementation is reloading on focus (covers "opened this
-    // screen again after a new order arrived"), rather than a persistent
-    // poll/websocket, which this spec leaves as an implementation detail.
-    const unsubscribe = navigation.addListener('focus', load);
-    return unsubscribe;
-  }, [navigation, load]);
+  // SC-001: reappear without a manual refresh beyond normal app use —
+  // simplest implementation is reloading on focus (covers "opened this
+  // screen again after a new order arrived"), rather than a persistent
+  // poll/websocket, which this spec leaves as an implementation detail.
+  //
+  // useFocusEffect does both halves at once. The previous shape — load() in
+  // the effect body AND a focus listener — fetched twice on open, since the
+  // focus that follows mounting fired the listener on top of the direct
+  // call.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
   return (
     <Screen

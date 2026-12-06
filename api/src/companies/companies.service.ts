@@ -8,6 +8,23 @@ import { UpdateCompanyDto } from './dto/update-company.dto';
 import { CreateCompanyAdminDto } from './dto/create-company-admin.dto';
 import { CompanyResponse, UserResponse, toCompanyResponse, toUserResponse } from './companies.mapper';
 
+/**
+ * Seeded into every new Company (see `create`). These mirror the three
+ * affiliation types the platform's role catalog already implies —
+ * `student`, `teaching`, `non_teaching` — but Category and Role stay
+ * independent fields on a User (`category_id` vs `role_id`) and nothing
+ * keeps them in sync: a Category is a label the registrant picks, never a
+ * permission grant.
+ *
+ * A starting point, not a fixed set. The Company Admin can rename these,
+ * add to them, or soft-delete them from /tenant/categories the moment they
+ * log in. The `categories_company_name_unique` partial index is on
+ * (company_id, lower(name)) WHERE is_deleted = false, so these three can
+ * never collide with each other, and a later hand-created duplicate is
+ * rejected the same way it always was.
+ */
+const DEFAULT_CATEGORY_NAMES = ['Student', 'Teaching Staff', 'Non-Teaching Staff'];
+
 @Injectable()
 export class CompaniesService {
   constructor(
@@ -68,6 +85,31 @@ export class CompaniesService {
           address: dto.address,
           createdBy: ctx.userId,
         },
+      });
+
+      // Without at least one Category a Company cannot accept a single
+      // student registration: RegisterStudentDto requires `category_id`,
+      // and GET /auth/register/options returns exactly this table's rows
+      // for the tenant — an empty list renders the Register screen's
+      // "I am a..." selector with no options under it at all, which is
+      // how this gap was found in production.
+      //
+      // Nothing created these before, so every new canteen was born unable
+      // to onboard anyone until a human noticed and added them by hand.
+      // Seeded inside the same transaction as the company and its first
+      // admin, for the reason those two are already together: a tenant must
+      // never be left half-provisioned.
+      //
+      // Departments are deliberately NOT seeded. They are the canteen's own
+      // academic departments, which nothing generic could guess, and they
+      // are optional at registration — an empty Department list blocks
+      // nobody.
+      await tx.category.createMany({
+        data: DEFAULT_CATEGORY_NAMES.map((name) => ({
+          companyId: company.id,
+          name,
+          createdBy: ctx.userId,
+        })),
       });
 
       // `username` is unique per TENANT, not globally (migration

@@ -155,7 +155,7 @@ export function LoginScreen({ navigation }: Props) {
         <View className="gap-md">
           <FormField
             label="Username (mobile number)"
-            placeholder="9876543210"
+            placeholder="10 digit number"
             keyboardType="phone-pad"
             autoCapitalize="none"
             value={username}

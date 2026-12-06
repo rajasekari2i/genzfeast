@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -55,23 +55,47 @@ export function ProductCreateEditScreen({ route, navigation }: Props) {
   const [createdProductId, setCreatedProductId] = useState<string | null>(null);
   const effectiveProductId = productId ?? createdProductId;
 
-  useEffect(() => {
+  /**
+   * A failed prefill left this form blank with nothing said. It matters
+   * more here than on the other edit forms: Name/Description/Price/Image
+   * are caught by handleSave's missing-field guard, but `is_veg` and
+   * `is_soldout` are NOT — they would silently save their defaults (veg,
+   * not sold out) over whatever the product really is. So a failure blocks
+   * Save outright rather than relying on that guard.
+   */
+  const [prefillFailed, setPrefillFailed] = useState(false);
+
+  const loadExisting = useCallback(async () => {
     if (!productId) return;
-    (async () => {
+    setLoading(true);
+    setPrefillFailed(false);
+    setErrorMessage(null);
+    try {
       const { data, error } = await client.GET('/tenant/products/{productId}', {
         params: { path: { productId } },
       });
-      if (!error && data) {
-        setName(data.name ?? '');
-        setDescription(data.description ?? '');
-        setPrice(data.price !== undefined ? String(data.price) : '');
-        setIsVeg(data.is_veg ?? true);
-        setIsSoldout(data.is_soldout ?? false);
-        setExistingImageUrl(data.image_url ?? null);
+      if (error || !data) {
+        setPrefillFailed(true);
+        setErrorMessage('Could not load this product.');
+        return;
       }
+      setName(data.name ?? '');
+      setDescription(data.description ?? '');
+      setPrice(data.price !== undefined ? String(data.price) : '');
+      setIsVeg(data.is_veg ?? true);
+      setIsSoldout(data.is_soldout ?? false);
+      setExistingImageUrl(data.image_url ?? null);
+    } catch {
+      setPrefillFailed(true);
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
       setLoading(false);
-    })();
+    }
   }, [productId]);
+
+  useEffect(() => {
+    loadExisting();
+  }, [loadExisting]);
 
   async function handlePickImage() {
     setErrorMessage(null);
@@ -127,6 +151,10 @@ export function ProductCreateEditScreen({ route, navigation }: Props) {
   }
 
   async function handleSave() {
+    if (prefillFailed) {
+      setErrorMessage('Could not load this product. Retry before saving.');
+      return;
+    }
     const priceValue = Number(price);
     const missing = [
       !name.trim() && 'Name',
@@ -288,6 +316,13 @@ export function ProductCreateEditScreen({ route, navigation }: Props) {
         </View>
 
         {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
+        {/* The prefill is retryable from here — otherwise the
+            blocked Save above would be a dead end. */}
+        {prefillFailed ? (
+          <Pressable onPress={loadExisting} accessibilityRole="button" className="min-h-touch justify-center">
+            <Text className="text-label-lg text-link">Retry</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <View className="flex-row gap-sm pt-sm">

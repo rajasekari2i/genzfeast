@@ -41,6 +41,50 @@ export abstract class NotificationPort {
   abstract sendOrderReadyNotification(userId: string, orderId: string, otp: string): Promise<{ sent: boolean }>;
 
   /**
+   * Sent to STAFF, not to the diner — the only NotificationPort call that
+   * fans out to people other than the subject of the event.
+   *
+   * Fires on the same payment-success transition as
+   * sendOrderConfirmedNotification, because that is the moment the order
+   * becomes real work: it is paid for, it has entered the Incoming Orders
+   * queue, and somebody needs to start cooking. Deliberately NOT at order
+   * creation — an order sitting in `payment_pending` may never be paid,
+   * and calling staff to the counter for one would train them to ignore
+   * the alert.
+   *
+   * `reference` is the short order id staff see on their own queue, so the
+   * notification and the screen it opens agree on what to call the order.
+   *
+   * Same never-throws, best-effort contract as the diner-facing sends: the
+   * Incoming Orders screen reloads on focus regardless, so a missed push
+   * delays staff noticing an order but can never lose it.
+   */
+  abstract sendNewOrderToStaff(
+    companyId: string,
+    orderId: string,
+    reference: string,
+    itemCount: number,
+  ): Promise<{ sent: boolean }>;
+
+  /**
+   * The counterpart to sendNewOrderToStaff: the diner cancelled inside the
+   * cancellation window and the kitchen must stop. Same audience, same
+   * best-effort contract — but its own sound and channel on the device,
+   * because "start cooking" and "stop cooking" must not be
+   * indistinguishable to someone who only hears the phone from across a
+   * kitchen.
+   *
+   * Only sent for an order that actually reached the Incoming Orders queue
+   * (i.e. was paid for). A never-paid order being abandoned is not news.
+   */
+  abstract sendOrderCancelledToStaff(
+    companyId: string,
+    orderId: string,
+    reference: string,
+    itemCount: number,
+  ): Promise<{ sent: boolean }>;
+
+  /**
    * specs/014-msg91-sms-otp-mobile-verification FR-007 — the one exception
    * in this codebase to every other NotificationPort call being keyed by an
    * existing `users` row: no account exists yet at this point in
@@ -85,6 +129,20 @@ export class LoggingNotificationAdapter extends NotificationPort {
 
   async sendOrderReadyNotification(userId: string, orderId: string): Promise<{ sent: boolean }> {
     this.logger.log(`Order-ready push suppressed (Firebase not configured) for user ${userId}, order ${orderId}`);
+    return { sent: false };
+  }
+
+  async sendNewOrderToStaff(companyId: string, orderId: string): Promise<{ sent: boolean }> {
+    this.logger.log(
+      `New-order staff push suppressed (Firebase not configured) for company ${companyId}, order ${orderId}`,
+    );
+    return { sent: false };
+  }
+
+  async sendOrderCancelledToStaff(companyId: string, orderId: string): Promise<{ sent: boolean }> {
+    this.logger.log(
+      `Order-cancelled staff push suppressed (Firebase not configured) for company ${companyId}, order ${orderId}`,
+    );
     return { sent: false };
   }
 

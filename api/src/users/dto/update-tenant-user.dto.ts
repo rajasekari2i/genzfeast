@@ -11,6 +11,13 @@ import { IsEmail, IsIn, IsOptional, IsString, IsUUID, Matches, MinLength } from 
  * equivalent, UpdateAdminUserDto, which has the same boundary).
  */
 export class UpdateTenantUserDto {
+  /**
+   * Deliberately NOT held to UpdateProfileDto's letters-and-spaces pattern
+   * yet — an admin editing someone else's name is a separate decision from
+   * a user editing their own, and tightening it here would start rejecting
+   * names already stored through this endpoint. Worth reconciling: the two
+   * paths write the same column.
+   */
   @IsOptional()
   @IsString()
   @MinLength(1)

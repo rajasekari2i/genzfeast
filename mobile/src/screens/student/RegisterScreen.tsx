@@ -11,6 +11,7 @@ import { FormField } from '../../components/FormField';
 import { OtpInput } from '../../components/OtpInput';
 import type { AuthStackParamList } from '../../navigation/AuthNavigator';
 import { createTypedClient, storeSession } from '../../api/client';
+import { validateEmail, validateMobile, validateName } from '../../validation/fields';
 import { getBuildCompanyId, getTenantDisplayName } from '../../config/tenant';
 import { areNotificationsEnabled, getDevicePushToken } from '../../notifications/pushToken';
 import { useAuth } from '../../auth/AuthContext';
@@ -71,6 +72,12 @@ export function RegisterScreen() {
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Per-field messages, shown under the field they belong to. The banner
+  // above stays for whole-form and server problems only — a field rule
+  // reported there names a field the eye then has to hunt for.
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   // Mobile-number verification state (specs/014-msg91-sms-otp-mobile-verification).
   const [otpStatus, setOtpStatus] = useState<OtpStatus>('idle');
@@ -180,10 +187,13 @@ export function RegisterScreen() {
       setOtpError('This build is not configured with a Company. Cannot register.');
       return;
     }
-    if (!/^\d{10}$/.test(username.trim())) {
-      setOtpError('Enter a valid 10-digit mobile number.');
+    const mobileProblem = validateMobile(username);
+    if (mobileProblem) {
+      setUsernameError(mobileProblem);
+      setOtpError(mobileProblem);
       return;
     }
+    setUsernameError(null);
 
     setOtpBusy(true);
     try {
@@ -246,17 +256,21 @@ export function RegisterScreen() {
       setErrorMessage('This build is not configured with a Company. Cannot register.');
       return;
     }
-    if (!name.trim() || !username.trim() || password.length < 8 || !email.trim()) {
-      setErrorMessage('Fill in Name, Mobile number, a Password (min 8 characters), and Email.');
+    // Every field rule is re-run here, not just the ones the student
+    // happened to blur, and each lands under its own field. Password has no
+    // box of its own to carry a message, so it stays on the banner.
+    const nameProblem = validateName(name);
+    const mobileProblem = validateMobile(username);
+    const emailProblem = validateEmail(email);
+    setNameError(nameProblem);
+    setUsernameError(mobileProblem);
+    setEmailError(emailProblem);
+    if (nameProblem || mobileProblem || emailProblem) {
+      setErrorMessage('Please correct the highlighted fields.');
       return;
     }
-    // Called out separately from the catch-all above: a 9-digit number used
-    // to produce "Fill in Name, a 10-digit Username, a Password…", which
-    // names four fields and points at none of them. The mobile number is
-    // also the login identifier and the MSG91 destination, so it is worth
-    // its own message.
-    if (!/^\d{10}$/.test(username.trim())) {
-      setErrorMessage('Mobile number must be exactly 10 digits.');
+    if (password.length < 8) {
+      setErrorMessage('Password must be at least 8 characters.');
       return;
     }
     if (!gender) {
@@ -338,7 +352,21 @@ export function RegisterScreen() {
         </View>
 
         <View className="gap-md">
-          <FormField label="Full name" value={name} onChangeText={setName} placeholder="Priya Raman" />
+          <FormField
+            label="Full name"
+            placeholder="Firstname Lastname"
+            value={name}
+            error={nameError}
+            /* Validated on blur rather than per keystroke: "Use letters and
+               spaces only" firing on the first character of a name nobody
+               has finished typing is noise, not help. Clearing on edit means
+               a correction stops showing stale red immediately. */
+            onBlur={() => setNameError(validateName(name))}
+            onChangeText={(text) => {
+              setName(text);
+              if (nameError) setNameError(null);
+            }}
+          />
 
           <View className="gap-xs">
             <Text className="text-label text-text-body">Mobile number (your username)</Text>
@@ -346,15 +374,20 @@ export function RegisterScreen() {
               <View className="flex-1">
                 <FormField
                   label=""
-                  placeholder="9876543210"
+                  placeholder="10 digit number"
                   keyboardType="phone-pad"
                   autoCapitalize="none"
                   maxLength={10}
                   value={username}
+                  error={usernameError}
+                  onBlur={() => setUsernameError(validateMobile(username))}
                   /* Digits only — phone-pad still offers + * # on some
                      keyboards, so maxLength alone does not keep the value
                      numeric. */
-                  onChangeText={(text) => setUsername(text.replace(/\D/g, ''))}
+                  onChangeText={(text) => {
+                    setUsername(text.replace(/\D/g, ''));
+                    if (usernameError) setUsernameError(null);
+                  }}
                 />
               </View>
               {otpStatus === 'verified' ? (
@@ -372,7 +405,12 @@ export function RegisterScreen() {
             </Text>
           ) : null}
 
-          <PasswordInput placeholder="Password (min 8 characters)" value={password} onChangeText={setPassword} />
+          <PasswordInput
+            label="Password"
+            placeholder="Min 8 characters"
+            value={password}
+            onChangeText={setPassword}
+          />
 
           {/* "I am a…" — the registrant's Category. Required for a Student,
               which is why it is a visible chip row rather than a dropdown. */}
@@ -433,11 +471,16 @@ export function RegisterScreen() {
 
           <FormField
             label="Email"
-            placeholder="priya@college.edu"
+            placeholder="Email id"
             keyboardType="email-address"
             autoCapitalize="none"
             value={email}
-            onChangeText={setEmail}
+            error={emailError}
+            onBlur={() => setEmailError(validateEmail(email))}
+            onChangeText={(text) => {
+              setEmail(text);
+              if (emailError) setEmailError(null);
+            }}
           />
 
           {otpStatus === 'sent' ? (

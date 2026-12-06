@@ -165,7 +165,14 @@ components:
         name:
           type: string
           minLength: 1
-          description: "The caller's own display name. Accepted for every role. Username and Category remain read-only and are rejected outright."
+          pattern: '^[A-Za-z]+( +[A-Za-z]+)*$'
+          example: "Priya Raman"
+          description: >
+            The caller's own display name. Accepted for every role. Letters
+            and spaces only, starting and ending with a letter — the same
+            rule StudentRegisterRequest holds a self-registering student to,
+            and enforced server-side, not merely documented. Username and
+            Category remain read-only and are rejected outright.
         email: { type: string, format: email }
         department_id:
           type: string

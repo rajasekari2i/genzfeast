@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { colors, radius } from '../../theme/tokens';
@@ -84,27 +84,57 @@ export function UserCreateEditScreen({ route, navigation }: Props) {
     })();
   }, []);
 
-  useEffect(() => {
+  /**
+   * Two ways this prefill used to fail silently, both leaving a blank form
+   * that reads as a real user with no details: the request erroring, and
+   * the id simply not being in the returned list (deleted since the list
+   * screen rendered). Either way the form would be offering to PATCH a
+   * record it never read, so both block Save.
+   */
+  const [prefillFailed, setPrefillFailed] = useState(false);
+
+  const loadExisting = useCallback(async () => {
     if (!userId) return;
-    (async () => {
+    setLoadingUser(true);
+    setPrefillFailed(false);
+    setErrorMessage(null);
+    try {
       const { data, error } = await client.GET('/tenant/users');
-      if (!error && data) {
-        const existing = data.find((u) => u.id === userId);
-        if (existing) {
-          setName(existing.name ?? '');
-          setUsername(existing.username ?? '');
-          setEmail(existing.email ?? '');
-          setGender(existing.gender as 'male' | 'female' | 'other' | undefined);
-          setRole(existing.role as Role | undefined);
-          setCategoryId(existing.category_id ?? undefined);
-          setDepartmentId(existing.department_id ?? undefined);
-        }
+      if (error || !data) {
+        setPrefillFailed(true);
+        setErrorMessage('Could not load this user.');
+        return;
       }
+      const existing = data.find((u) => u.id === userId);
+      if (!existing) {
+        setPrefillFailed(true);
+        setErrorMessage('This user no longer exists.');
+        return;
+      }
+      setName(existing.name ?? '');
+      setUsername(existing.username ?? '');
+      setEmail(existing.email ?? '');
+      setGender(existing.gender as 'male' | 'female' | 'other' | undefined);
+      setRole(existing.role as Role | undefined);
+      setCategoryId(existing.category_id ?? undefined);
+      setDepartmentId(existing.department_id ?? undefined);
+    } catch {
+      setPrefillFailed(true);
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
       setLoadingUser(false);
-    })();
+    }
   }, [userId]);
 
+  useEffect(() => {
+    loadExisting();
+  }, [loadExisting]);
+
   async function handleSave() {
+    if (prefillFailed) {
+      setErrorMessage((current) => current ?? 'Could not load this user. Retry before saving.');
+      return;
+    }
     const missing = [
       !name.trim() && 'Name',
       !username.trim() && 'Username',
@@ -206,19 +236,14 @@ export function UserCreateEditScreen({ route, navigation }: Props) {
           value={username}
           onChangeText={(text) => setUsername(text.replace(/\D/g, ''))}
         />
-        <View className="gap-xs">
-          <Text className="text-label text-text-body">
-            {isEdit ? 'New password' : 'Temporary password'}
-          </Text>
-          <PasswordInput
-            placeholder={isEdit ? 'Leave blank to keep current' : 'Min 8 characters'}
-            value={password}
-            onChangeText={setPassword}
-          />
-          <Text className="text-caption text-text-secondary">
-            Min 8 characters. When editing, leave blank to keep the current one.
-          </Text>
-        </View>
+        <PasswordInput
+          tone="admin"
+          label={isEdit ? 'New password' : 'Temporary password'}
+          placeholder={isEdit ? 'Leave blank to keep current' : 'Min 8 characters'}
+          hint="Min 8 characters. When editing, leave blank to keep the current one."
+          value={password}
+          onChangeText={setPassword}
+        />
         <FormField
           tone="admin"
           label="Email"
@@ -252,6 +277,13 @@ export function UserCreateEditScreen({ route, navigation }: Props) {
         </View>
 
         {errorMessage ? <Text className="text-body text-red-strong pt-sm">{errorMessage}</Text> : null}
+        {/* The prefill is retryable from here — otherwise the
+            blocked Save above would be a dead end. */}
+        {prefillFailed ? (
+          <Pressable onPress={loadExisting} accessibilityRole="button" className="min-h-touch justify-center">
+            <Text className="text-label-lg text-link">Retry</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <View className="flex-row gap-sm pt-sm">

@@ -69,4 +69,22 @@ export class StudentOrdersController {
   ): Promise<OrderWithPaymentSessionResponse> {
     return this.studentOrdersService.retryPayment(ctx, orderId);
   }
+
+  /**
+   * Diner-initiated cancellation inside ORDER_CANCELLATION_WINDOW_SECONDS.
+   * 200, not 201 — nothing is created; the existing order changes state,
+   * the same reason retryPayment above overrides its status code.
+   *
+   * No request body at all: the order is identified by the path and the
+   * caller by their JWT, so there is nothing a client could usefully send
+   * and nothing for it to get wrong.
+   */
+  @Post('student/orders/:orderId/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancelOrder(
+    @CurrentTenantContext() ctx: TenantContext,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ): Promise<OrderResponse> {
+    return this.studentOrdersService.cancelOrder(ctx, orderId);
+  }
 }

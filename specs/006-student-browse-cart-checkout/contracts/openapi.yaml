@@ -122,6 +122,50 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /student/orders/{orderId}/cancel:
+    post:
+      tags: [Orders]
+      summary: Cancel one's own order, within ORDER_CANCELLATION_WINDOW_SECONDS of placing it
+      description: >
+        Reopens what BRD §11 recorded as a closed V1 boundary — `cancelled`
+        existed in the schema and in My Orders' History filter from this
+        feature's first version, with no code path able to write it.
+
+        Allowed from payment_pending, payment_failed and order_placed only,
+        and only while `cancellable_until` is still in the future. An order
+        already marked order_ready is refused: the food exists and staff
+        have been told to put it on the counter.
+
+        NOT a refund. An order_placed order has been paid for, and this
+        platform has no automated refund path in V1 — payment_status is
+        left untouched and the `order_cancelled_by_diner` audit event is
+        what a human reconciles against the gateway.
+
+        Cancelling an order_placed order additionally pushes a distinct,
+        differently-sounding alert to every active company_staff and
+        company_admin device in the tenant, so the kitchen stops. A
+        never-paid order never reached their queue, so no alert is sent
+        for one.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: The cancelled order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: >
+            Past the cancellation window, already cancelled, or in a status
+            that can no longer be cancelled. The message distinguishes the
+            three and is written to be shown to the diner as-is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /payments/webhook:
     post:
       tags: [PaymentWebhook]
@@ -215,9 +259,25 @@ components:
         # My Orders, and the pickup code stays visible through it.
         status:
           type: string
-          enum: [payment_pending, order_placed, order_ready, payment_failed, delivered]
+          enum: [payment_pending, order_placed, order_ready, payment_failed, delivered, cancelled]
         total_amount: { type: integer }
         placed_at: { type: string, format: date-time }
+        cancellable_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            When the diner's own cancel window closes, or null if this
+            order can never be cancelled (already order_ready, delivered or
+            cancelled — or the deployment has the window switched off with
+            ORDER_CANCELLATION_WINDOW_SECONDS=0).
+
+            An absolute instant rather than a remaining-seconds count, so
+            the window rule lives server-side only: a client shows its
+            cancel control while this is in the future and never
+            reimplements the rule or reads the config. Past this instant
+            the server refuses, so a control still shown past it is a
+            button that cannot work.
 
     OrderDetail:
       allOf:

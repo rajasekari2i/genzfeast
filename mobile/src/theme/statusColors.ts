@@ -21,7 +21,8 @@ export type OrderStatus =
   | 'order_placed'
   | 'order_ready'
   | 'payment_failed'
-  | 'delivered';
+  | 'delivered'
+  | 'cancelled';
 
 export interface StatusColorEntry {
   /** Badge background. */
@@ -43,6 +44,10 @@ const STATUS_ACCENT: Record<OrderStatus, { accent: AccentName; label: string }> 
   order_ready: { accent: 'violet', label: 'Ready for Pickup' },
   payment_failed: { accent: 'red', label: 'Payment Failed' },
   delivered: { accent: 'mint', label: 'Delivered' },
+  // `neutral`, not `red`: a diner cancelling inside the allowed window did
+  // nothing wrong, and payment_failed already owns red for the state that
+  // actually needs attention. Grey reads as "closed, nothing to do".
+  cancelled: { accent: 'neutral', label: 'Cancelled' },
 };
 
 function entry(pair: AccentPair, label: string): StatusColorEntry {
@@ -61,14 +66,15 @@ export const statusColors: Record<OrderStatus, StatusColorEntry> = {
   order_ready: entry(accents.violet, STATUS_ACCENT.order_ready.label),
   payment_failed: entry(accents.red, STATUS_ACCENT.payment_failed.label),
   delivered: entry(accents.mint, STATUS_ACCENT.delivered.label),
+  cancelled: entry(accents.neutral, STATUS_ACCENT.cancelled.label),
 };
 
 /**
- * Resolves any status string, including one outside the four designed values
+ * Resolves any status string, including one outside the designed values
  * (contract G6). An unmapped status renders in the neutral family with its
- * raw value as the label — readable and never blank. The order lifecycle also
- * defines `cancelled`, which no code path currently sets, and a future status
- * must not produce an empty badge.
+ * raw value as the label — readable and never blank, so a future status
+ * cannot produce an empty badge. `cancelled` IS mapped now: diner-initiated
+ * cancellation gave the lifecycle's long-dormant status a writer.
  */
 export function resolveStatus(status: string): StatusColorEntry {
   const known = statusColors[status as OrderStatus];

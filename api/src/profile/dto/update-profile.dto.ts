@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsUUID, Matches, MinLength } from 'class-validator';
 
 /**
  * Matches contracts/openapi.yaml's ProfileUpdateRequest.
@@ -12,14 +12,21 @@ import { IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validato
  * would need a uniqueness check and a session story this endpoint does not
  * have.
  *
- * MinLength(1) mirrors UpdateTenantUserDto's own `name` rule, so a user
- * editing their own name and an admin editing it for them are validated
- * identically.
+ * `name` is held to the same letters-and-spaces rule as
+ * RegisterStudentDto: the value is a person's name, not free text, and the
+ * same string is rendered on order/pickup screens and in SMS copy, so
+ * digits and punctuation here are either a typo or a value stuffed into
+ * the wrong field. Note this is now STRICTER than UpdateTenantUserDto's
+ * bare MinLength(1) — an admin editing a user's name for them is not yet
+ * held to the pattern. See the note on that DTO.
  */
 export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @Matches(/^[A-Za-z]+(?: +[A-Za-z]+)*$/, {
+    message: 'name must contain letters and spaces only',
+  })
   name?: string;
 
   @IsOptional()

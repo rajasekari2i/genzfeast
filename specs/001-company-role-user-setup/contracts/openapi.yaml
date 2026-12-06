@@ -48,6 +48,16 @@ paths:
         are written in one transaction, so a company is never left with no
         way to log into it. Roles are global and seeded once platform-wide,
         not per-company.
+
+        The same transaction also seeds the company's starting Categories
+        ("Student", "Teaching Staff", "Non-Teaching Staff"). Without at
+        least one, the tenant cannot accept a student registration at all —
+        `category_id` is required there, and GET /auth/register/options
+        would return an empty list. They are a starting point, not a fixed
+        set: the Company Admin can rename, extend or soft-delete them from
+        /tenant/categories. Departments are deliberately NOT seeded — they
+        are the canteen's own academic departments and are optional at
+        registration.
       requestBody:
         required: true
         content:
@@ -990,7 +1000,16 @@ components:
       type: object
       required: [name, username, password, email, gender, category_id, company_id]
       properties:
-        name: { type: string }
+        name:
+          type: string
+          pattern: '^[A-Za-z]+( +[A-Za-z]+)*$'
+          example: "Priya Raman"
+          description: >
+            Letters and spaces only, starting and ending with a letter.
+            Enforced server-side, not merely documented: digits or
+            punctuation here are a typo or a value stuffed into the wrong
+            field, and the same string is rendered on order/pickup screens
+            and in SMS copy.
         username:
           type: string
           pattern: '^[0-9]{10}$'

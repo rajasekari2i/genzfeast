@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import RazorpayCheckout from 'react-native-razorpay';
 import { Screen } from '../../components/Screen';
@@ -9,11 +9,12 @@ import { colors, radius, size } from '../../theme/tokens';
 import { tile } from '../../theme/accents';
 import { OtpDisplay } from '../../components/OtpDisplay';
 import { createTypedClient } from '../../api/client';
+import { useCancelWindow } from '../../orders/useCancelWindow';
 import { formatRupees } from '../../theme/money';
 import { getRazorpayKeyId } from '../../config/tenant';
 import type { StudentStackParamList } from '../../navigation/StudentNavigator';
 import type { paths as OrderDetailPaths } from '../../api/generated/008-my-orders-history-upcoming';
-import type { paths as RetryPaymentPaths } from '../../api/generated/006-student-browse-cart-checkout';
+import type { paths as CheckoutPaths } from '../../api/generated/006-student-browse-cart-checkout';
 
 type Props = NativeStackScreenProps<StudentStackParamList, 'OrderDetail'>;
 
@@ -22,7 +23,8 @@ type Props = NativeStackScreenProps<StudentStackParamList, 'OrderDetail'>;
 // clients, same base URL/auth, each scoped to the spec that actually owns
 // the endpoint being called.
 const orderDetailClient = createTypedClient<OrderDetailPaths>();
-const retryPaymentClient = createTypedClient<RetryPaymentPaths>();
+/** specs/006's own endpoints — retry-payment and cancel both live there. */
+const checkoutClient = createTypedClient<CheckoutPaths>();
 
 type OrderDetail = {
   id: string;
@@ -35,6 +37,8 @@ type OrderDetail = {
   otp: string | null;
   /** specs/008 FR-008 — present only once status = delivered. */
   delivered_at: string | null;
+  /** Absolute instant the diner's cancel window shuts; null if never cancellable. */
+  cancellable_until: string | null;
 };
 
 const POLL_INTERVAL_MS = 3000;
@@ -57,6 +61,10 @@ export function OrderDetailScreen({ route, navigation }: Props) {
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [retrying, setRetrying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  // Declared with the other hooks, above this screen's early returns —
+  // `order` is null on the first render and the hook must still run.
+  const canCancel = useCancelWindow(order?.cancellable_until);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   /**
@@ -82,12 +90,41 @@ export function OrderDetailScreen({ route, navigation }: Props) {
     navigation.popToTop();
   }, [navigation]);
 
+  /**
+   * Tracked in a ref, not state, because `load` is also the 5s poll below:
+   * a poll that fails over an already-rendered order must be ignored, not
+   * allowed to replace the order with an error screen. Keeping it out of
+   * state also keeps `load` out of the poll effect's dependency churn.
+   */
+  const hasOrderRef = useRef(false);
+  /** 'missing' only for a real 404 — see the note on the render branch. */
+  const [loadOutcome, setLoadOutcome] = useState<'ok' | 'missing' | 'failed'>('ok');
+
   const load = useCallback(async () => {
-    const { data, error } = await orderDetailClient.GET('/student/orders/{orderId}', { params: { path: { orderId } } });
-    if (!error && data) {
+    try {
+      const { data, error, response } = await orderDetailClient.GET('/student/orders/{orderId}', {
+        params: { path: { orderId } },
+      });
+      if (error || !data) {
+        // A 404 is the server's deliberate answer for a foreign or
+        // nonexistent order (it never returns 403, so cross-student access
+        // reveals nothing). Anything else is a failure to load an order
+        // that may well exist.
+        if (!hasOrderRef.current) {
+          setLoadOutcome(response?.status === 404 ? 'missing' : 'failed');
+        }
+        return;
+      }
+      hasOrderRef.current = true;
+      setLoadOutcome('ok');
       setOrder(data as OrderDetail);
+    } catch {
+      if (!hasOrderRef.current) {
+        setLoadOutcome('failed');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [orderId]);
 
   useEffect(() => {
@@ -108,11 +145,45 @@ export function OrderDetailScreen({ route, navigation }: Props) {
    * Razorpay checkout, or a webhook is simply slow) as well as an outright
    * failure.
    */
+  async function confirmCancel() {
+    Alert.alert(
+      'Cancel this order?',
+      'This cannot be undone. If you have already paid, a refund has to be arranged with the canteen.',
+      [
+        { text: 'Keep order', style: 'cancel' },
+        { text: 'Cancel order', style: 'destructive', onPress: () => cancelOrder() },
+      ],
+    );
+  }
+
+  async function cancelOrder() {
+    setCancelling(true);
+    setErrorMessage(null);
+    try {
+      const { error } = await checkoutClient.POST('/student/orders/{orderId}/cancel', {
+        params: { path: { orderId } },
+      });
+      if (error) {
+        // Shown as-is: the server's 409 text names the window the
+        // deployment actually configured, which nothing here knows.
+        setErrorMessage((error as { message?: string })?.message ?? 'Could not cancel this order.');
+      }
+      // Reloaded either way. On success the status becomes `cancelled`; on
+      // a refusal the window has probably just shut, and the reload is
+      // what removes the control so it cannot be pressed again.
+      await load();
+    } catch {
+      setErrorMessage('Could not reach the server. Please check your connection and try again.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function handlePayAgain() {
     setRetrying(true);
     setErrorMessage(null);
     try {
-      const { data, error } = await retryPaymentClient.POST('/student/orders/{orderId}/retry-payment', {
+      const { data, error } = await checkoutClient.POST('/student/orders/{orderId}/retry-payment', {
         params: { path: { orderId } },
       });
       if (error || !data) {
@@ -146,10 +217,22 @@ export function OrderDetailScreen({ route, navigation }: Props) {
     return <Screen title="Order Detail" specRef="UI Design §4.14" />;
   }
 
+  // "Order not found." used to be shown for ANY failed load, telling a
+  // diner their paid-for order no longer exists because a request timed
+  // out. It is now reserved for the 404 that actually means it.
   if (!order) {
     return (
       <Screen title="Order Detail" specRef="UI Design §4.14">
-        <Text className="text-body text-red-strong">Order not found.</Text>
+        {loadOutcome === 'missing' ? (
+          <Text className="text-body text-red-strong">Order not found.</Text>
+        ) : (
+          <View className="gap-xs items-center p-md">
+            <Text className="text-body text-red-strong">Could not load this order.</Text>
+            <Pressable onPress={load} accessibilityRole="button" className="min-h-touch justify-center">
+              <Text className="text-label-lg text-link">Retry</Text>
+            </Pressable>
+          </View>
+        )}
       </Screen>
     );
   }
@@ -344,6 +427,36 @@ export function OrderDetailScreen({ route, navigation }: Props) {
         ) : null}
 
         {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
+
+        {/* Shown only while the server says the window is still open, and
+            it removes itself the moment it shuts — so the control is never
+            offered for a call that would be refused. A secondary,
+            outlined treatment: cancelling is allowed, but it is not what
+            this screen is for. */}
+        {canCancel ? (
+          <Pressable
+            onPress={confirmCancel}
+            disabled={cancelling}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel this order"
+            accessibilityState={{ disabled: cancelling }}
+            style={{
+              height: 48,
+              borderWidth: 1.5,
+              borderColor: colors.border,
+              borderRadius: radius.pill,
+              opacity: cancelling ? 0.6 : 1,
+            }}
+            className="flex-row items-center justify-center gap-xs"
+          >
+            {cancelling ? (
+              <ActivityIndicator size="small" color={colors.espresso} />
+            ) : (
+              <Icon name="close" size={16} color={colors.espresso} />
+            )}
+            <Text className="text-label-lg text-text-body">Cancel order</Text>
+          </Pressable>
+        ) : null}
 
         {order.status === 'payment_failed' || order.status === 'payment_pending' ? (
           <View className="mt-auto gap-sm">

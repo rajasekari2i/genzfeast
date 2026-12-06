@@ -75,6 +75,39 @@ export class DevicesService {
     return rows.map((r) => r.fcmToken);
   }
 
+  /**
+   * Every registered token belonging to a user who holds one of `roleNames`
+   * in `companyId` — the fan-out behind the staff new-order alert.
+   *
+   * Runs under the same `auth_service` actor as the lookups above, which is
+   * what lets it read `users`/`roles` and `device_registrations` for
+   * someone other than the caller. That is required here and not merely
+   * convenient: the call site is the Razorpay webhook, which has no user
+   * session at all, and the staff being notified are by definition not the
+   * person who placed the order. No new policy was needed — `auth_service`
+   * already has exactly these three reads.
+   *
+   * Inactive and soft-deleted accounts are excluded: a staff member who has
+   * been deactivated should stop being pulled back into the kitchen's
+   * workflow, and their device may well now belong to someone else.
+   */
+  async listTokensForCompanyRoles(companyId: string, roleNames: string[]): Promise<string[]> {
+    const rows = await this.tenantPrisma.runInTenantContext(SYSTEM_ACTOR_CONTEXT, (tx) =>
+      tx.deviceRegistration.findMany({
+        where: {
+          user: {
+            companyId,
+            isDeleted: false,
+            status: 'active',
+            role: { name: { in: roleNames } },
+          },
+        },
+        select: { fcmToken: true },
+      }),
+    );
+    return rows.map((r) => r.fcmToken);
+  }
+
   /** Removes one token — e.g. when FCM reports it as no-longer-valid at send time. */
   async removeToken(fcmToken: string): Promise<void> {
     await this.tenantPrisma.runInTenantContext(SYSTEM_ACTOR_CONTEXT, (tx) =>

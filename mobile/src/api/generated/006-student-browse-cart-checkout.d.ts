@@ -207,6 +207,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/orders/{orderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel one's own order, within ORDER_CANCELLATION_WINDOW_SECONDS of placing it
+         * @description Reopens what BRD §11 recorded as a closed V1 boundary — `cancelled` existed in the schema and in My Orders' History filter from this feature's first version, with no code path able to write it.
+         *     Allowed from payment_pending, payment_failed and order_placed only, and only while `cancellable_until` is still in the future. An order already marked order_ready is refused: the food exists and staff have been told to put it on the counter.
+         *     NOT a refund. An order_placed order has been paid for, and this platform has no automated refund path in V1 — payment_status is left untouched and the `order_cancelled_by_diner` audit event is what a human reconciles against the gateway.
+         *     Cancelling an order_placed order additionally pushes a distinct, differently-sounding alert to every active company_staff and company_admin device in the tenant, so the kitchen stops. A never-paid order never reached their queue, so no alert is sent for one.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orderId: components["parameters"]["OrderId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The cancelled order */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+                /** @description Past the cancellation window, already cancelled, or in a status that can no longer be cancelled. The message distinguishes the three and is written to be shown to the diner as-is. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/webhook": {
         parameters: {
             query?: never;
@@ -286,10 +340,16 @@ export interface components {
             /** Format: uuid */
             id?: string;
             /** @enum {string} */
-            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered";
+            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled";
             total_amount?: number;
             /** Format: date-time */
             placed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the diner's own cancel window closes, or null if this order can never be cancelled (already order_ready, delivered or cancelled — or the deployment has the window switched off with ORDER_CANCELLATION_WINDOW_SECONDS=0).
+             *     An absolute instant rather than a remaining-seconds count, so the window rule lives server-side only: a client shows its cancel control while this is in the future and never reimplements the rule or reads the config. Past this instant the server refuses, so a control still shown past it is a button that cannot work.
+             */
+            cancellable_until?: string | null;
         };
         OrderDetail: components["schemas"]["Order"] & {
             /**

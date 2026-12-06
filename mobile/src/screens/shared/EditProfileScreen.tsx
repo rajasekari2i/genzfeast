@@ -11,6 +11,7 @@ import { createTypedClient } from '../../api/client';
 import type { ProfileStackParamList } from '../../navigation/ProfileNavigator';
 import type { paths as ProfilePaths } from '../../api/generated/007-user-profile-management';
 import type { paths as DepartmentsPaths } from '../../api/generated/001-company-role-user-setup';
+import { validateEmail, validateName } from '../../validation/fields';
 
 type Props = NativeStackScreenProps<ProfileStackParamList, 'EditProfile'>;
 
@@ -32,49 +33,94 @@ export function EditProfileScreen({ navigation }: Props) {
   const [isStudent, setIsStudent] = useState(false);
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
+  /** The department name /me/profile reported, kept so the section can show
+      the current value even when the selectable list fails to load. */
+  const [currentDepartmentName, setCurrentDepartmentName] = useState<string | null>(null);
+  const [departmentsLoading, setDepartmentsLoading] = useState(false);
+  const [departmentsError, setDepartmentsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Per-field messages, shown under the field they belong to — same split
+  // as Register: the banner carries server and whole-form problems only.
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
-      const { data, error } = await profileClient.GET('/me/profile', {});
-      if (!error && data) {
+      try {
+        const { data, error } = await profileClient.GET('/me/profile', {});
+        if (error || !data) {
+          setErrorMessage('Could not load your profile. Please try again.');
+          return;
+        }
+
         setName(data.name ?? '');
         setUsername(data.username ?? '');
         setEmail(data.email ?? '');
-        const studentAccount = data.category !== undefined;
+        setCurrentDepartmentName(data.department ?? null);
+        // `role` is the explicit answer. The previous `data.category !==
+        // undefined` inferred it from a field that only a Student's profile
+        // carries — true today, but it reads as a bug and breaks the moment
+        // the mapper hands any other role a category.
+        const studentAccount = data.role === 'student';
         setIsStudent(studentAccount);
-
         if (studentAccount) {
-          // /tenant/departments is server-side paginated (10 per page) —
-          // this dropdown needs every department to find the student's own
-          // by name, so it requests the max page size (50) instead of
-          // paging through results. A company with more than 50 departments
-          // isn't handled here (an edge case well beyond any real college).
-          const deptResult = await departmentsClient.GET('/tenant/departments', {
-            params: { query: { limit: 50 } },
-          });
-          if (!deptResult.error && deptResult.data?.items) {
-            const items = deptResult.data.items;
-            setDepartments(
-              items.filter((d): d is DepartmentOption => Boolean(d.id && d.name)) as DepartmentOption[],
-            );
-            const current = items.find((d) => d.name === data.department);
-            setDepartmentId(current?.id ?? null);
-          }
+          await loadDepartments(data.department ?? null);
         }
+      } catch {
+        setErrorMessage('Could not reach the server. Please check your connection and try again.');
+      } finally {
+        // In a finally, not after the awaits: a throw used to skip it and
+        // strand the whole screen on its loading placeholder.
+        setLoading(false);
       }
-      setLoading(false);
     })();
   }, []);
 
+  /**
+   * The Department list is its own request with its own outcome, because it
+   * has three endings the UI must tell apart: loaded, failed, and a canteen
+   * that simply has no departments (they are optional per Company). All
+   * three used to render the same never-ending spinner.
+   */
+  async function loadDepartments(currentName: string | null) {
+    setDepartmentsLoading(true);
+    setDepartmentsError(null);
+    try {
+      // /tenant/departments is server-side paginated (10 per page) — this
+      // picker needs every department to find the student's own by name, so
+      // it requests the max page size (50) instead of paging through
+      // results. A company with more than 50 departments isn't handled here
+      // (an edge case well beyond any real college).
+      const { data, error } = await departmentsClient.GET('/tenant/departments', {
+        params: { query: { limit: 50 } },
+      });
+      if (error || !data?.items) {
+        setDepartmentsError('Could not load departments.');
+        return;
+      }
+      const items = data.items.filter((d): d is DepartmentOption => Boolean(d.id && d.name));
+      setDepartments(items);
+      setDepartmentId(items.find((d) => d.name === currentName)?.id ?? null);
+    } catch {
+      setDepartmentsError('Could not load departments.');
+    } finally {
+      setDepartmentsLoading(false);
+    }
+  }
+
   async function handleSave() {
-    // The server's UpdateProfileDto enforces MinLength(1) on name; checking
-    // here too turns a 400 into an inline message instead of a generic
-    // failure alert.
-    if (!name.trim()) {
-      setErrorMessage('Name cannot be empty.');
+    // Both rules are the server's (UpdateProfileDto) — re-run here so a bad
+    // value lands under its own field instead of arriving as a generic 400.
+    // Email is not optional in practice: `users.email` is NOT NULL, so a
+    // cleared box is a value the server would reject anyway.
+    const nameProblem = validateName(name);
+    const emailProblem = validateEmail(email);
+    setNameError(nameProblem);
+    setEmailError(emailProblem);
+    if (nameProblem || emailProblem) {
+      setErrorMessage(null);
       return;
     }
     setSaving(true);
@@ -150,20 +196,60 @@ export function EditProfileScreen({ navigation }: Props) {
         </InfoCard>
 
         <View className="gap-md">
-          <FormField label="Name" value={name} onChangeText={setName} autoCapitalize="words" />
+          <FormField
+            label="Name"
+            value={name}
+            autoCapitalize="words"
+            error={nameError}
+            /* On blur, not per keystroke — see RegisterScreen's note: a
+               rule that fires mid-word is noise. Clearing on edit stops a
+               correction from still showing red. */
+            onBlur={() => setNameError(validateName(name))}
+            onChangeText={(text) => {
+              setName(text);
+              if (nameError) setNameError(null);
+            }}
+          />
           <FormField
             label="Email"
             keyboardType="email-address"
             autoCapitalize="none"
             value={email}
-            onChangeText={setEmail}
+            error={emailError}
+            onBlur={() => setEmailError(validateEmail(email))}
+            onChangeText={(text) => {
+              setEmail(text);
+              if (emailError) setEmailError(null);
+            }}
           />
 
           {isStudent ? (
             <View className="gap-sm">
               <Text className="text-label text-text-body">Department</Text>
-              {departments.length === 0 ? (
+              {departmentsLoading ? (
                 <ActivityIndicator />
+              ) : departmentsError ? (
+                // A failure keeps the current department visible and offers
+                // a retry — the rest of the form still saves without it.
+                <View className="gap-xs">
+                  <Text className="text-caption text-red-strong">{departmentsError}</Text>
+                  {currentDepartmentName ? (
+                    <Text className="text-caption text-text-secondary">
+                      Current: {currentDepartmentName}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    onPress={() => loadDepartments(currentDepartmentName)}
+                    accessibilityRole="button"
+                    className="self-start min-h-touch justify-center"
+                  >
+                    <Text className="text-label-lg text-link">Retry</Text>
+                  </Pressable>
+                </View>
+              ) : departments.length === 0 ? (
+                <Text className="text-caption text-text-secondary">
+                  No departments have been set up for this canteen yet.
+                </Text>
               ) : (
                 <View className="flex-row flex-wrap">
                   {departments.map((d) => (

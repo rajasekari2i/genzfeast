@@ -18,6 +18,11 @@ import {
   ensureMobileVerificationChannel,
   registerForegroundMobileVerificationListener,
 } from './src/notifications/mobileVerificationPush';
+import {
+  ensureStaffOrderChannels,
+  registerForegroundStaffAlertListener,
+  registerStaffAlertTapListener,
+} from './src/notifications/staffOrderAlerts';
 
 export default function App() {
   const colorScheme = useColorScheme();
@@ -38,6 +43,14 @@ export default function App() {
     // and miss it (see mobileVerificationPush.ts's own note).
     ensureMobileVerificationChannel();
     const unsubscribeMobileVerification = registerForegroundMobileVerificationListener();
+    // The staff order alerts (new order / cancelled order). Registered
+    // unconditionally like the rest: the channels must exist before the
+    // first push arrives, and App has no idea yet which role will log in.
+    // A diner's device simply never receives these message types, so two
+    // unused channels are the only cost.
+    ensureStaffOrderChannels();
+    const unsubscribeStaffAlerts = registerForegroundStaffAlertListener();
+    const unsubscribeStaffAlertTap = registerStaffAlertTapListener();
     // Ask for notification permission as early as possible — the first
     // app launch after install — rather than waiting until the student
     // reaches Register/ForgotPassword and taps something that needs it.
@@ -54,6 +67,8 @@ export default function App() {
       unsubscribeForeground();
       unsubscribeTap();
       unsubscribeMobileVerification();
+      unsubscribeStaffAlerts();
+      unsubscribeStaffAlertTap();
     };
   }, []);
 

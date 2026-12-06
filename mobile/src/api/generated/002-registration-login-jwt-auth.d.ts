@@ -246,6 +246,10 @@ export interface components {
             reason?: "locked" | "inactive" | "blocked";
         };
         StudentRegisterRequest: {
+            /**
+             * @description Letters and spaces only, starting and ending with a letter. Enforced server-side, not merely documented: digits or punctuation here are a typo or a value stuffed into the wrong field, and the same string is rendered on order/pickup screens and in SMS copy.
+             * @example Priya Raman
+             */
             name: string;
             /**
              * @description Mobile number — exactly 10 digits. Enforced, not merely documented: this is the login identifier AND the number MSG91 delivers a password-reset OTP to, so a non-numeric value produces an account that can never recover its password. Same rule as StudentRegisterRequest, which has always held self-registering students to it.
