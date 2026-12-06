@@ -161,7 +161,12 @@ export function LoginScreen({ navigation }: Props) {
             value={username}
             onChangeText={setUsername}
           />
-          <PasswordInput placeholder="Password" value={password} onChangeText={setPassword} />
+          {/* `label` is what makes this read as the same control as the
+              username box above it: FormField always draws one, so a
+              PasswordInput without it renders a lone box in a column of
+              labelled fields. Everything else — border, radius, 54px
+              height, padding, fill — already matches. */}
+          <PasswordInput label="Password" placeholder="Enter your password" value={password} onChangeText={setPassword} />
 
           <Pressable
             onPress={() => navigation.navigate('ForgotPasswordRequest')}
