@@ -109,9 +109,9 @@ export function ChangePasswordScreen({ navigation }: Props) {
         </Text>
 
         <View className="gap-md">
-          <PasswordInput placeholder="Current password" value={currentPassword} onChangeText={setCurrentPassword} />
-          <PasswordInput placeholder="New password" value={newPassword} onChangeText={setNewPassword} />
-          <PasswordInput placeholder="Retype new password" value={retypePassword} onChangeText={setRetypePassword} />
+          <PasswordInput label="Current password" placeholder="Enter current password" value={currentPassword} onChangeText={setCurrentPassword} />
+          <PasswordInput label="New password" placeholder="Min 8 characters" value={newPassword} onChangeText={setNewPassword} />
+          <PasswordInput label="Retype new password" placeholder="Re-enter new password" value={retypePassword} onChangeText={setRetypePassword} />
           {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
         </View>
       </View>

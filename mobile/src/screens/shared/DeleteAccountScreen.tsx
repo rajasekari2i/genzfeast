@@ -132,7 +132,7 @@ export function DeleteAccountScreen({ navigation }: Props) {
         </Pressable>
 
         <View className="gap-md">
-          <PasswordInput placeholder="Your password" value={password} onChangeText={setPassword} />
+          <PasswordInput label="Password" placeholder="Enter your password" value={password} onChangeText={setPassword} />
           {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
         </View>
       </View>

@@ -122,8 +122,8 @@ export function ForgotPasswordVerifyScreen({ route, navigation }: Props) {
         </View>
 
         <View className="gap-md">
-          <PasswordInput placeholder="New password" value={newPassword} onChangeText={setNewPassword} />
-          <PasswordInput placeholder="Retype password" value={retypePassword} onChangeText={setRetypePassword} />
+          <PasswordInput label="New password" placeholder="Min 8 characters" value={newPassword} onChangeText={setNewPassword} />
+          <PasswordInput label="Retype password" placeholder="Re-enter new password" value={retypePassword} onChangeText={setRetypePassword} />
           <InfoStrip icon="check" accent="mint">
             Account locked after too many tries? Resetting your password unlocks it.
           </InfoStrip>
