@@ -204,7 +204,13 @@ export function OrderDetailScreen({ route, navigation }: Props) {
             description: 'Canteen order',
           });
         } catch {
-          // Same reasoning as CartScreen — only the webhook decides the real outcome.
+          // Same reasoning as CartScreen: the webhook still decides the
+          // real outcome, but a dismissal produces no webhook at all, so
+          // report it or this order stays payment_pending forever.
+          await checkoutClient
+            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .catch(() => undefined);
+          await load();
         }
       }
       await load();

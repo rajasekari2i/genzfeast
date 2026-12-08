@@ -71,6 +71,24 @@ export class StudentOrdersController {
   }
 
   /**
+   * The diner closed the Razorpay sheet without paying. Called from the
+   * client's own catch block, so it is deliberately forgiving: 200 with
+   * the order as it stands even when nothing changed, never a 409 the
+   * caller could not act on.
+   *
+   * This cannot mark an order successful — only payment_pending ->
+   * payment_cancelled — and a later success webhook still overrides it.
+   */
+  @Post('student/orders/:orderId/payment-cancelled')
+  @HttpCode(HttpStatus.OK)
+  markPaymentCancelled(
+    @CurrentTenantContext() ctx: TenantContext,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ): Promise<OrderResponse> {
+    return this.studentOrdersService.markPaymentCancelled(ctx, orderId);
+  }
+
+  /**
    * Diner-initiated cancellation inside ORDER_CANCELLATION_WINDOW_SECONDS.
    * 200, not 201 — nothing is created; the existing order changes state,
    * the same reason retryPayment above overrides its status code.

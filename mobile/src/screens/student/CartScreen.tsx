@@ -132,9 +132,20 @@ export function CartScreen({ navigation }: Props) {
             ...(configId ? { config_id: configId } : {}),
           });
         } catch {
-          // User cancelled or the SDK reported a failure — irrelevant to
-          // what actually happened at the gateway (FR-011): the order's
-          // real status only ever comes from the backend webhook.
+          // The diner closed the sheet, or the SDK reported a failure.
+          // Either way Razorpay sends NO webhook for a dismissal, so
+          // without this the order would sit in payment_pending forever —
+          // stuck in Upcoming, and still occupying their single
+          // unresolved-order slot so they could not order again.
+          //
+          // Still not the authority on what happened at the gateway
+          // (FR-011): the endpoint only moves payment_pending ->
+          // payment_cancelled, and a later success webhook reclaims it if
+          // the payment did in fact go through. Best-effort and silent —
+          // the diner has already walked away from checkout.
+          await client
+            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .catch(() => undefined);
         }
       } else {
         Alert.alert('Payment not configured', 'Razorpay is not set up on this build yet. Showing your order as-is.');
