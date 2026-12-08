@@ -144,7 +144,7 @@ export function CartScreen({ navigation }: Props) {
             },
             ...(configId ? { config_id: configId } : {}),
           });
-        } catch {
+        } catch (checkoutError) {
           // The diner closed the sheet, or the SDK reported a failure.
           // Either way Razorpay sends NO webhook for a dismissal, so
           // without this the order would sit in payment_pending forever —
@@ -156,8 +156,27 @@ export function CartScreen({ navigation }: Props) {
           // payment_cancelled, and a later success webhook reclaims it if
           // the payment did in fact go through. Best-effort and silent —
           // the diner has already walked away from checkout.
+          //
+          // The rejection is forwarded as DIAGNOSTICS, which this used to
+          // discard by catching without a binding. react-native-razorpay
+          // rejects with the SDK's payment data plus `code` and
+          // `description` (RazorpayModuleImpl.onPaymentError), and those
+          // are the only evidence of WHY the sheet closed — a diner
+          // dismissing it and the sheet failing to load both land here.
+          // Recorded, not interpreted: the order's outcome is unchanged.
+          const gatewayError = checkoutError as { code?: unknown; description?: unknown } | undefined;
+          const code = typeof gatewayError?.code === 'number' ? gatewayError.code : undefined;
+          const description =
+            typeof gatewayError?.description === 'string' ? gatewayError.description.slice(0, 500) : undefined;
+          console.warn('[checkout] Razorpay sheet closed', { code, description });
           await client
-            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .POST('/student/orders/{orderId}/payment-cancelled', {
+              params: { path: { orderId } },
+              body: {
+                ...(code !== undefined ? { gateway_error_code: code } : {}),
+                ...(description ? { gateway_error_description: description } : {}),
+              },
+            })
             .catch(() => undefined);
         }
       } else {

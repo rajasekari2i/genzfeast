@@ -203,12 +203,25 @@ export function OrderDetailScreen({ route, navigation }: Props) {
             name: 'GenzFeast',
             description: 'Canteen order',
           });
-        } catch {
+        } catch (checkoutError) {
           // Same reasoning as CartScreen: the webhook still decides the
           // real outcome, but a dismissal produces no webhook at all, so
-          // report it or this order stays payment_pending forever.
+          // report it or this order stays payment_pending forever. The
+          // SDK's code/description ride along as diagnostics — see
+          // CartScreen for why they are recorded but not interpreted.
+          const gatewayError = checkoutError as { code?: unknown; description?: unknown } | undefined;
+          const code = typeof gatewayError?.code === 'number' ? gatewayError.code : undefined;
+          const description =
+            typeof gatewayError?.description === 'string' ? gatewayError.description.slice(0, 500) : undefined;
+          console.warn('[checkout] Razorpay sheet closed (pay again)', { code, description });
           await checkoutClient
-            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .POST('/student/orders/{orderId}/payment-cancelled', {
+              params: { path: { orderId } },
+              body: {
+                ...(code !== undefined ? { gateway_error_code: code } : {}),
+                ...(description ? { gateway_error_description: description } : {}),
+              },
+            })
             .catch(() => undefined);
           await load();
         }
