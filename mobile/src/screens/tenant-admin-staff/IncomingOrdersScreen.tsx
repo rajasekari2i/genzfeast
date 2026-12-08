@@ -191,9 +191,18 @@ export function IncomingOrdersScreen({ navigation }: Props) {
             ) : null
           }
         >
-          {/* Only worth showing when there is a queue to search. A lone
-              order is faster to read than to type. */}
-          {orders.length > 1 ? (
+          {/* Shown whenever there is anything to search.
+          
+              This was once `> 1`, on the reasoning that a lone order is
+              faster to read than to type. That was wrong: a canteen with
+              one order in the queue saw no search box and could only
+              conclude the feature had never been built. A control that
+              hides itself is indistinguishable from a missing one, and the
+              cost of showing it for a single order is one unused input.
+          
+              Still hidden at zero -- there is nothing to search, and the
+              empty state is the clearer message. */}
+          {orders.length > 0 ? (
             <AdminSearchBar>
               <TextInput
                 style={{
