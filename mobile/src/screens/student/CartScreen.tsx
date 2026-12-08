@@ -5,9 +5,10 @@ import RazorpayCheckout from 'react-native-razorpay';
 import { Screen } from '../../components/Screen';
 import { Icon } from '../../components/Icon';
 import { productTint, tile } from '../../theme/accents';
-import { colors, radius } from '../../theme/tokens';
+import { colors, radius, spacing } from '../../theme/tokens';
 import { EmptyState } from '../../components/EmptyState';
 import { createTypedClient } from '../../api/client';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCart } from '../../cart/CartContext';
 import { formatRupees } from '../../theme/money';
 import { getProcessingFeePaise } from '../../config/tenant';
@@ -45,6 +46,9 @@ export function CartScreen({ navigation }: Props) {
    * empty cart.
    */
   const [loadFailed, setLoadFailed] = useState(false);
+  // Read here, not inside the footer's style object, because the footer has
+  // to cancel Screen's bottom padding exactly — see its own note below.
+  const insets = useSafeAreaInsets();
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -339,19 +343,28 @@ export function CartScreen({ navigation }: Props) {
         </View>
 
         {/* Pinned white footer — the artboard bleeds it edge-to-edge with a
-            rounded top. Negative margins cancel Screen's p-md so it meets the
-            screen edges. */}
+            rounded top. Negative margins cancel Screen's own padding so it
+            meets the screen edges.
+            
+            The bottom margin must cancel the FULL bottom padding, which is
+            now `spacing.md + insets.bottom` (Screen.tsx) rather than a flat
+            16 — otherwise the white surface stops short of the physical
+            edge and leaves a cream strip above the navigation bar. The
+            surface therefore reaches the true bottom and the CONTENT is
+            lifted clear of the bar by its own paddingBottom instead. That
+            split is the point: background bleeds, controls do not. */}
         <View
           style={{
-            marginHorizontal: -16,
-            marginBottom: -16,
+            marginHorizontal: -spacing.md,
+            marginBottom: -(spacing.md + insets.bottom),
+            paddingBottom: spacing.lg + insets.bottom,
             borderTopLeftRadius: radius['6xl'],
             borderTopRightRadius: radius['6xl'],
             borderTopWidth: 1,
             borderColor: colors.border,
             backgroundColor: colors.surface,
           }}
-          className="flex-row items-center gap-sm px-md pt-md pb-lg"
+          className="flex-row items-center gap-sm px-md pt-md"
         >
           <View
             style={{ height: 56, borderWidth: 1.5, borderColor: colors.espresso, borderRadius: radius['2xl'] }}
