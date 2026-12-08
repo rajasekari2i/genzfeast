@@ -113,22 +113,41 @@ function OrderRow({
               disappears on its own the moment it shuts, so the control is
               never offered for a call that would be refused. */}
           {canCancel ? (
+            /* A quiet text action, not a bordered pill.
+            
+               The pill it replaces was the same height and nearly the same
+               width as the price beside it, so the eye had nowhere to
+               land — and it used a different visual language from
+               "Resume payment →" sitting on this very row. Cancelling is
+               the rare path, and this card is itself tappable, so the one
+               heavy-looking control inside it should not be the one nobody
+               usually wants.
+            
+               Underlined rather than merely coloured: without a box, the
+               underline is what still reads as "you can press this".
+               Deliberately NOT red — cancelling inside the allowed window
+               is normal and permitted, not a warning (same reasoning as
+               the `cancelled` status badge).
+            
+               The box is gone visually but NOT as a target: min-h-touch
+               plus hitSlop keep the full 44px. */
             <Pressable
               onPress={onCancel}
               disabled={cancelling}
-              hitSlop={8}
+              hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel={`Cancel order ${order.id.slice(0, 8).toUpperCase()}`}
               accessibilityState={{ disabled: cancelling }}
-              style={{ borderWidth: 1, borderColor: awaiting ? colors.borderSoft : colors.border }}
-              className="flex-row items-center gap-xs px-sm h-touch rounded-pill active:opacity-70"
+              className="min-h-touch justify-center active:opacity-60"
             >
-              {cancelling ? (
-                <ActivityIndicator size="small" color={awaiting ? colors.surface : colors.espresso} />
-              ) : (
-                <Icon name="close" size={14} color={awaiting ? colors.surface : colors.espresso} />
-              )}
-              <Text className={`text-label ${awaiting ? 'text-surface' : 'text-text-body'}`}>Cancel</Text>
+              <Text
+                style={{ textDecorationLine: 'underline', opacity: cancelling ? 0.6 : 1 }}
+                className={`text-label ${awaiting ? 'text-text-on-dark' : 'text-text-secondary'}`}
+              >
+                {/* Swapping the label rather than showing a spinner keeps
+                    the row from reflowing mid-tap. */}
+                {cancelling ? 'Cancelling…' : 'Cancel order'}
+              </Text>
             </Pressable>
           ) : null}
         </View>
