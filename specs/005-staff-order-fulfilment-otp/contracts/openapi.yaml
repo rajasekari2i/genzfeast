@@ -190,6 +190,21 @@ components:
         id: { type: string, format: uuid }
         reference: { type: string, description: "Short, human-readable order reference" }
         item_count: { type: integer }
+        items:
+          type: array
+          description: >
+            What was ordered. Carried on the LIST, not only the detail, so
+            the kitchen can read a whole queue at a glance rather than
+            opening each order to learn what to cook. Free to send: the
+            snapshot is already on the row the mapper reads, so it costs no
+            extra query. Still never the pickup code (FR-009). Same inline
+            shape OrderDetail uses.
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              quantity: { type: integer }
+              price: { type: integer }
         total_amount: { type: integer, description: "Whole-number amount in the smallest currency unit" }
         placed_at: { type: string, format: date-time }
         status:

@@ -17,14 +17,35 @@ type Props = NativeStackScreenProps<TenantAdminStaffStackParamList, 'IncomingOrd
 
 const client = createTypedClient<paths>();
 
+type OrderItem = { name: string; quantity: number; price: number };
+
 type OrderSummary = {
   id: string;
   reference: string;
   item_count: number;
+  /** What was ordered — now on the list, so the queue is readable without
+      opening every order. */
+  items: OrderItem[];
   total_amount: number;
   placed_at: string;
   status: 'order_placed' | 'order_ready';
 };
+
+/**
+ * "2× Chicken Fried Rice · 1× Veg Noodles" — one scannable line.
+ *
+ * Caps at three dishes and appends "+N more" rather than letting a large
+ * order grow the card without limit: the queue has to stay scannable, and
+ * the full list is one tap away. Quantity leads because that is what the
+ * kitchen counts.
+ */
+function toItemSummary(items: OrderItem[]): string {
+  const named = items.filter((item) => item.name);
+  if (named.length === 0) return '';
+  const shown = named.slice(0, 3).map((item) => `${item.quantity}× ${item.name}`);
+  const remaining = named.length - shown.length;
+  return remaining > 0 ? `${shown.join(' · ')} +${remaining} more` : shown.join(' · ');
+}
 
 /**
  * The artboard's code tile is drawn around a 4-character code (`7Q2K`), but
@@ -167,17 +188,15 @@ export function IncomingOrdersScreen({ navigation }: Props) {
             /* Oldest first — first-in-first-served at the counter. The code
                tile leads the row because that is what staff match against the
                diner's screen; the reference used to be plain text. */
-            /* Tappable only once ready. Readiness is mandatory, so opening
-               the handover screen for an order still being cooked would
-               lead straight to a refused code — the row offers the one
-               action that is actually available instead. */
+            /* Tappable in BOTH states now. It used to open only once ready,
+               on the reasoning that the handover screen leads straight to a
+               code entry that would be refused for an order still cooking.
+               True of handover — but it also hid the item list during
+               preparation, which is exactly when the kitchen needs it. The
+               detail screen now adapts to the status instead, so the row
+               can always open it. */
             <Pressable
-              onPress={
-                order.status === 'order_ready'
-                  ? () => navigation.navigate('OrderFulfilment', { orderId: order.id })
-                  : undefined
-              }
-              disabled={order.status !== 'order_ready'}
+              onPress={() => navigation.navigate('OrderFulfilment', { orderId: order.id })}
               accessibilityRole="button"
               style={{ borderRadius: radius['5xl'], borderWidth: 1, borderColor: colors.borderCard }}
               className="bg-surface p-md flex-row items-center gap-md active:opacity-80"
@@ -207,6 +226,14 @@ export function IncomingOrdersScreen({ navigation }: Props) {
                 <Text className="text-body-bold text-text-primary" numberOfLines={1}>
                   {order.item_count} item{order.item_count === 1 ? '' : 's'}
                 </Text>
+                {/* The dishes themselves, directly on the card. Two lines
+                    max so a big order cannot push the rest of the queue off
+                    screen — the full list is one tap away. */}
+                {toItemSummary(order.items) ? (
+                  <Text className="text-label text-text-body" numberOfLines={2}>
+                    {toItemSummary(order.items)}
+                  </Text>
+                ) : null}
                 <View className="flex-row items-center gap-glyph">
                   <Icon name="clock" size={14} color={colors.textSecondary} />
                   {/* The artboard reads "Placed 12:42 PM" — the bare clock time
@@ -224,10 +251,11 @@ export function IncomingOrdersScreen({ navigation }: Props) {
 
               {/* The artboard's right column is total + chevron. While an
                   order is still being cooked the chevron is replaced by the
-                  Ready control: the card is not tappable then, so a chevron
-                  would promise a destination that refuses to act. Card
-                  height is unchanged either way — the control is sized to
-                  the chevron's own row. */}
+                  Ready control, which is the action staff actually want
+                  there — the card itself is tappable in both states now, so
+                  nothing is unreachable without it. Card height is
+                  unchanged either way: the control is sized to the
+                  chevron's own row. */}
               <View className="items-end gap-cell">
                 <Text className="text-action text-text-primary">{formatRupees(order.total_amount)}</Text>
                 {order.status === 'order_ready' ? (

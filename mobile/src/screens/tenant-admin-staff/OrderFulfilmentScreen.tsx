@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Screen } from '../../components/Screen';
@@ -17,12 +17,25 @@ type OrderDetail = {
   reference: string;
   items: { name: string; quantity: number; price: number }[];
   total_amount: number;
+  /** Drives which half of this screen is shown — preparation or handover. */
+  status: 'order_placed' | 'order_ready';
 };
 
 /**
  * UI Design §5.7 — item/total detail, 6-digit numeric OTP input, Verify &
  * Deliver. The correct code is never fetched or shown here (FR-009) — only
  * what Staff types is ever submitted (specs/005).
+ *
+ * Reached in BOTH incoming states now, not just order_ready. The item list
+ * is the point while an order is still being cooked, so the screen shows
+ * the dishes either way and swaps only the action beneath them:
+ *
+ *   order_placed  the items, and a Mark ready button
+ *   order_ready   the items, and the pickup-code handover
+ *
+ * Which is why the code entry is gated on status rather than always
+ * rendered: offering it for an order still in the kitchen would invite a
+ * code the server is bound to refuse.
  */
 export function OrderFulfilmentScreen({ route, navigation }: Props) {
   const { orderId } = route.params;
@@ -32,20 +45,44 @@ export function OrderFulfilmentScreen({ route, navigation }: Props) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [delivered, setDelivered] = useState(false);
+  const [markingReady, setMarkingReady] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data, error } = await client.GET('/tenant/staff/orders/{orderId}', {
+      params: { path: { orderId } },
+    });
+    if (!error && data) {
+      setOrder(data as OrderDetail);
+    } else {
+      setErrorMessage('Could not load this order — it may have already been delivered.');
+    }
+    setLoadingOrder(false);
+  }, [orderId]);
 
   useEffect(() => {
-    (async () => {
-      const { data, error } = await client.GET('/tenant/staff/orders/{orderId}', {
-        params: { path: { orderId } },
-      });
-      if (!error && data) {
-        setOrder(data as OrderDetail);
-      } else {
-        setErrorMessage('Could not load this order — it may have already been delivered.');
-      }
-      setLoadingOrder(false);
-    })();
-  }, [orderId]);
+    void load();
+  }, [load]);
+
+  /**
+   * Same transition the queue's own Ready control performs, offered here
+   * too so staff who opened an order to read its items can act without
+   * going back. Reloads rather than patching state locally: marking ready
+   * is what unlocks the handover half of this screen, and the server is
+   * what decides the status.
+   */
+  async function handleMarkReady() {
+    setMarkingReady(true);
+    setErrorMessage(null);
+    const { error } = await client.POST('/tenant/staff/orders/{orderId}/ready', {
+      params: { path: { orderId } },
+    });
+    if (error) {
+      setErrorMessage((error as { message?: string })?.message ?? 'Could not mark the order ready.');
+    } else {
+      await load();
+    }
+    setMarkingReady(false);
+  }
 
   async function handleVerify() {
     if (!code.trim()) {
@@ -112,7 +149,25 @@ export function OrderFulfilmentScreen({ route, navigation }: Props) {
           </>
         ) : null}
 
-        {!delivered ? (
+        {/* Still being cooked: the items above are the whole point of the
+            visit, and the only action available is to announce readiness.
+            No code entry here — the server would refuse it, and offering
+            it would read as a broken field. */}
+        {order && order.status === 'order_placed' ? (
+          <>
+            <Text className="text-caption text-text-secondary mt-sm">
+              Mark this ready once it is on the counter. The diner is notified and can then collect it
+              with their pickup code.
+            </Text>
+            {errorMessage ? <Text className="text-body text-red-strong">{errorMessage}</Text> : null}
+            <PrimaryButton
+              label="Mark ready"
+              onPress={handleMarkReady}
+              loading={markingReady}
+              disabled={markingReady}
+            />
+          </>
+        ) : !delivered ? (
           <>
             {/* The `Fulfilment` artboard: six segmented boxes, and on a
                 wrong code "the boxes clear so you can retry". Clearing is

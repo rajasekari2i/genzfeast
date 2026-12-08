@@ -252,6 +252,12 @@ export interface components {
             /** @description Short, human-readable order reference */
             reference?: string;
             item_count?: number;
+            /** @description What was ordered. Carried on the LIST, not only the detail, so the kitchen can read a whole queue at a glance rather than opening each order to learn what to cook. Free to send: the snapshot is already on the row the mapper reads, so it costs no extra query. Still never the pickup code (FR-009). Same inline shape OrderDetail uses. */
+            items?: {
+                name?: string;
+                quantity?: number;
+                price?: number;
+            }[];
             /** @description Whole-number amount in the smallest currency unit */
             total_amount?: number;
             /** Format: date-time */

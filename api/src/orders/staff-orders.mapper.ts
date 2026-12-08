@@ -11,6 +11,17 @@ export interface StaffOrderSummaryResponse {
   id: string;
   reference: string;
   item_count: number;
+  /**
+   * What was actually ordered. Carried on the LIST, not just the detail,
+   * so the kitchen can read a whole queue at a glance — staff were having
+   * to open each order to learn what to cook, which is friction at the
+   * busiest moment.
+   *
+   * Free to send: `items` is already on the row this mapper is handed, so
+   * this costs an extra query to nobody. Still never the pickup code
+   * (FR-009) — that is not part of the snapshot this reads.
+   */
+  items: StaffOrderItem[];
   total_amount: number;
   placed_at: string;
   /** order_placed (needs marking ready) or order_ready (handover allowed). */
@@ -81,6 +92,7 @@ export function toStaffOrderSummaryResponse(order: Order): StaffOrderSummaryResp
     id: order.id,
     reference: toReference(order.id),
     item_count: toItemCount(order.items),
+    items: toStaffOrderItems(order.items),
     total_amount: order.totalAmount,
     placed_at: order.createdAt.toISOString(),
     status: order.status,
