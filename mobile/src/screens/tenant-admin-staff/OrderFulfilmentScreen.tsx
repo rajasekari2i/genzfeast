@@ -4,6 +4,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Screen } from '../../components/Screen';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { OtpInput } from '../../components/OtpInput';
+import { StatusBadge } from '../../components/StatusBadge';
 import { createTypedClient } from '../../api/client';
 import { formatRupees } from '../../theme/money';
 import type { TenantAdminStaffStackParamList } from '../../navigation/TenantAdminStaffNavigator';
@@ -17,6 +18,8 @@ type OrderDetail = {
   reference: string;
   items: { name: string; quantity: number; price: number }[];
   total_amount: number;
+  /** Returned by the API all along; the local type simply never listed it. */
+  placed_at: string;
   /** Drives which half of this screen is shown — preparation or handover. */
   status: 'order_placed' | 'order_ready';
 };
@@ -46,6 +49,10 @@ export function OrderFulfilmentScreen({ route, navigation }: Props) {
   const [verifying, setVerifying] = useState(false);
   const [delivered, setDelivered] = useState(false);
   const [markingReady, setMarkingReady] = useState(false);
+
+  /** Total dishes, not line count — matches the "N items" the queue card
+      shows for the same order, so the two screens cannot disagree. */
+  const itemCount = order?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
 
   const load = useCallback(async () => {
     const { data, error } = await client.GET('/tenant/staff/orders/{orderId}', {
@@ -130,10 +137,39 @@ export function OrderFulfilmentScreen({ route, navigation }: Props) {
   }
 
   return (
-    <Screen title="Order Fulfilment" subtitle={order?.reference} specRef="UI Design §5.7">
+    /* surface="admin" to match the loading branch above — without it the
+       ground changed colour the moment the order loaded. `subtitle` is
+       deliberately not passed: Screen accepts it but never renders it, so
+       the reference is shown in the identity block below instead. */
+    <Screen surface="admin" title="Order Fulfilment" specRef="UI Design §5.7">
       <View className="gap-3">
         {order ? (
           <>
+            {/* Which order this is. Staff read these back to the student to
+                confirm they are handing over the right food, and until now
+                the screen showed none of it: `Screen` accepts a `subtitle`
+                prop but never renders it, so the reference passed in was
+                silently dropped, and the stack header's title is empty.
+                The result was a bare list of dishes with nothing tying it
+                to an order. */}
+            <View className="gap-xs pb-sm">
+              <View className="flex-row items-start justify-between gap-sm">
+                <Text className="text-title text-text-primary" numberOfLines={1}>
+                  #{order.reference}
+                </Text>
+                <StatusBadge status={order.status} />
+              </View>
+              <Text className="text-label text-text-secondary">
+                Placed{' '}
+                {new Date(order.placed_at).toLocaleTimeString(undefined, {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+                {' · '}
+                {itemCount} item{itemCount === 1 ? '' : 's'}
+              </Text>
+            </View>
+
             {order.items.map((item, index) => (
               <View key={index} className="flex-row justify-between">
                 <Text className="text-body text-text-primary">
