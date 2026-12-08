@@ -46,3 +46,29 @@ export function formatDayDate(date: Date): string {
 export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
+
+/**
+ * "Morning" / "Afternoon" / "Evening" / "Night" — the Dashboard greeting.
+ *
+ * The greeting was hardcoded to "Morning", which is wrong for most of the
+ * day a canteen is actually open and reads as broken to anyone working an
+ * afternoon or evening shift.
+ *
+ * Bands are the DEVICE's local clock, same as every other label in this
+ * file: the person reading it is standing in the canteen, so their phone's
+ * own idea of the time is the right one.
+ *
+ * Night exists rather than letting Evening run to midnight — someone
+ * opening up at 5am or closing down at 11pm should not be told it is
+ * evening. `now` is injectable for the same reason it is on `dayName`:
+ * testability, and so a long-lived screen can re-label without its own
+ * clock.
+ */
+export function greetingFor(now: Date = new Date()): string {
+  const hour = now.getHours();
+  if (hour < 5) return 'Night';
+  if (hour < 12) return 'Morning';
+  if (hour < 17) return 'Afternoon';
+  if (hour < 21) return 'Evening';
+  return 'Night';
+}

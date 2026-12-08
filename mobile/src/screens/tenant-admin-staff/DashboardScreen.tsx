@@ -10,6 +10,7 @@ import { AdminHeader } from '../../components/AdminHeader';
 import { getTenantDisplayName } from '../../config/tenant';
 import { getCurrentUser } from '../../api/client';
 import { colors, radius, typography } from '../../theme/tokens';
+import { greetingFor } from '../../theme/dayLabels';
 import type { AccentName } from '../../theme/tokens';
 import type { TenantAdminStaffStackParamList } from '../../navigation/TenantAdminStaffNavigator';
 
@@ -101,7 +102,7 @@ export function DashboardScreen({ navigation }: Props) {
             <Text style={{ ...typography.label, color: colors.navyMuted }}>{getTenantDisplayName()}</Text>
           ) : null}
           <Text style={{ ...typography.displaySm, color: colors.surface }}>
-            {adminName ? `Morning, ${adminName.split(' ')[0]}.` : 'Dashboard'}
+            {adminName ? `${greetingFor()}, ${adminName.split(' ')[0]}.` : 'Dashboard'}
             {'\n'}What's on the menu?
           </Text>
         </AdminHeader>
