@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Image, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import RazorpayCheckout from 'react-native-razorpay';
 import { Screen } from '../../components/Screen';
@@ -20,7 +20,16 @@ type Props = NativeStackScreenProps<StudentStackParamList, 'Cart'>;
 
 const client = createTypedClient<paths>();
 
-type Product = { id: string; name: string; description: string; price: number };
+type Product = {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  /** Was omitted from this type entirely, so the field the API already
+      returns was fetched and then discarded — which is why every cart line
+      fell back to the placeholder cloche. */
+  image_url: string | null;
+};
 
 /**
  * UI Design §4.6 — line items, Total Amount, payment method selector
@@ -135,7 +144,7 @@ export function CartScreen({ navigation }: Props) {
             },
             ...(configId ? { config_id: configId } : {}),
           });
-        } catch {
+        } catch (checkoutError) {
           // The diner closed the sheet, or the SDK reported a failure.
           // Either way Razorpay sends NO webhook for a dismissal, so
           // without this the order would sit in payment_pending forever —
@@ -147,8 +156,27 @@ export function CartScreen({ navigation }: Props) {
           // payment_cancelled, and a later success webhook reclaims it if
           // the payment did in fact go through. Best-effort and silent —
           // the diner has already walked away from checkout.
+          //
+          // The rejection is forwarded as DIAGNOSTICS, which this used to
+          // discard by catching without a binding. react-native-razorpay
+          // rejects with the SDK's payment data plus `code` and
+          // `description` (RazorpayModuleImpl.onPaymentError), and those
+          // are the only evidence of WHY the sheet closed — a diner
+          // dismissing it and the sheet failing to load both land here.
+          // Recorded, not interpreted: the order's outcome is unchanged.
+          const gatewayError = checkoutError as { code?: unknown; description?: unknown } | undefined;
+          const code = typeof gatewayError?.code === 'number' ? gatewayError.code : undefined;
+          const description =
+            typeof gatewayError?.description === 'string' ? gatewayError.description.slice(0, 500) : undefined;
+          console.warn('[checkout] Razorpay sheet closed', { code, description });
           await client
-            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .POST('/student/orders/{orderId}/payment-cancelled', {
+              params: { path: { orderId } },
+              body: {
+                ...(code !== undefined ? { gateway_error_code: code } : {}),
+                ...(description ? { gateway_error_description: description } : {}),
+              },
+            })
             .catch(() => undefined);
         }
       } else {
@@ -251,9 +279,25 @@ export function CartScreen({ navigation }: Props) {
                 >
                   <View
                     style={{ width: 64, height: 64, borderRadius: radius.xl, backgroundColor: productTint(product.id) }}
-                    className="items-center justify-center"
+                    /* overflow-hidden so the photo is clipped to the tile's
+                       rounded corners rather than squaring them off. */
+                    className="items-center justify-center overflow-hidden"
                   >
+                    {/* Same layering ProductCard uses on Home: the tinted
+                        tile and cloche are the GROUND, visible only for a
+                        product with no photo, and the image covers them
+                        when there is one. Keeping the order means a
+                        slow-loading or broken image degrades to the
+                        placeholder instead of a blank tile. */}
                     <Icon name="cloche" size={28} color={colors.textBody} />
+                    {product.image_url ? (
+                      <Image
+                        source={{ uri: product.image_url }}
+                        className="w-full h-full absolute"
+                        resizeMode="cover"
+                        accessibilityLabel={product.name}
+                      />
+                    ) : null}
                   </View>
                   <View className="flex-1 gap-glyph">
                     <Text className="text-body-bold text-text-primary" numberOfLines={1}>{product.name}</Text>

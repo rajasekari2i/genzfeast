@@ -232,7 +232,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Optional diagnostics. Purely forensic — nothing here changes what the order becomes; it only decides which `order_audit_logs` event records the abandonment and what the server logs. A client that sends no body at all is valid and unchanged. */
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PaymentCancelledDiagnostics"];
+                };
+            };
             responses: {
                 /** @description The order as it now stands — changed, or already resolved by the webhook */
                 200: {
@@ -380,6 +385,13 @@ export interface components {
         UnavailableItemsError: {
             message?: string;
             unavailable_product_ids?: string[];
+        };
+        /** @description Why the checkout sheet closed, when the client knows. Added because the Razorpay sheet intermittently fails to load on a first payment after a fresh install, and the client previously swallowed the SDK's rejection entirely — so a gateway failure and a diner closing the sheet were indistinguishable afterwards. */
+        PaymentCancelledDiagnostics: {
+            /** @description Razorpay's own numeric code, passed through verbatim from the SDK's onPaymentError. Deliberately NOT interpreted server-side: no claim is made about which value means "cancelled" versus "network failure", since that mapping is unverified for this SDK version. Recorded faithfully so the data can settle it. */
+            gateway_error_code?: number;
+            /** @description The SDK's human-readable description, capped. */
+            gateway_error_description?: string;
         };
         Order: {
             /** Format: uuid */

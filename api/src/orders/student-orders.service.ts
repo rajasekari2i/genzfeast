@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { TenantContext, TenantPrismaService } from '../common/prisma/tenant-prisma.service';
@@ -9,6 +9,7 @@ import { NotificationPort } from '../notifications/notification.port';
 // names the order exactly as the row staff are about to lose does.
 import { toItemCount, toReference } from './staff-orders.mapper';
 import { PlaceOrderRequestDto } from './dto/place-order.dto';
+import { PaymentCancelledDto } from './dto/payment-cancelled.dto';
 import {
   CANCELLABLE_STATUSES,
   OrderDetailResponse,
@@ -66,6 +67,8 @@ export class UnavailableItemsException extends ConflictException {
  */
 @Injectable()
 export class StudentOrdersService {
+  private readonly logger = new Logger(StudentOrdersService.name);
+
   constructor(
     private readonly tenantPrisma: TenantPrismaService,
     private readonly razorpayService: RazorpayService,
@@ -262,7 +265,11 @@ export class StudentOrdersService {
    * already walked away. Any status other than payment_pending is simply
    * left alone.
    */
-  async markPaymentCancelled(ctx: TenantContext, orderId: string): Promise<OrderResponse> {
+  async markPaymentCancelled(
+    ctx: TenantContext,
+    orderId: string,
+    diagnostics?: PaymentCancelledDto,
+  ): Promise<OrderResponse> {
     const order = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
       tx.order.findFirst({ where: { id: orderId, userId: ctx.userId as string, companyId: ctx.companyId as string } }),
     );
@@ -274,6 +281,17 @@ export class StudentOrdersService {
       // this is a duplicate call. Report the order as it stands rather than
       // erroring: the client is in a catch block and cannot act on a 409.
       return toOrderResponse(order, this.cancellationWindowSeconds);
+    }
+
+    const gatewayErrorCode = diagnostics?.gateway_error_code;
+    if (gatewayErrorCode !== undefined) {
+      // WARN, not LOG: this is the signal for the intermittent "Uh! oh!
+      // Something went wrong" sheet on a first payment. The description is
+      // the SDK's own and is the only place it is retained.
+      this.logger.warn(
+        `Razorpay sheet reported an error for order ${orderId} — code ${gatewayErrorCode}: ` +
+          `${diagnostics?.gateway_error_description ?? '(no description)'}`,
+      );
     }
 
     const updated = await this.tenantPrisma.runInTenantContext(ctx, async (tx) => {
@@ -296,7 +314,15 @@ export class StudentOrdersService {
         data: {
           orderId: row.id,
           companyId: row.companyId,
-          eventType: 'payment_cancelled_by_diner',
+          // The status is identical either way; only the LABEL differs, so
+          // a checkout the diner walked away from can be told apart from
+          // one the gateway itself failed. `order_audit_logs` has no detail
+          // column and is append-only by design, so the code rides in the
+          // event name — the full description goes to the server log
+          // below, which is the only place with room for it.
+          eventType: gatewayErrorCode === undefined
+            ? 'payment_cancelled_by_diner'
+            : `payment_cancelled_gateway_code_${gatewayErrorCode}`,
           performedBy: ctx.userId,
         },
       });

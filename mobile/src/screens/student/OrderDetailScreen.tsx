@@ -28,7 +28,17 @@ const checkoutClient = createTypedClient<CheckoutPaths>();
 
 type OrderDetail = {
   id: string;
-  status: 'payment_pending' | 'order_placed' | 'order_ready' | 'payment_failed' | 'delivered';
+  /* Must list every status the server can actually return, or a branch
+     for one of them reads as dead code and TypeScript rejects the
+     comparison. `cancelled` and `payment_cancelled` were both missing. */
+  status:
+    | 'payment_pending'
+    | 'order_placed'
+    | 'order_ready'
+    | 'payment_failed'
+    | 'delivered'
+    | 'cancelled'
+    | 'payment_cancelled';
   total_amount: number;
   placed_at: string | null;
   items: { name: string; price: number; quantity: number; line_total: number }[];
@@ -203,12 +213,25 @@ export function OrderDetailScreen({ route, navigation }: Props) {
             name: 'GenzFeast',
             description: 'Canteen order',
           });
-        } catch {
+        } catch (checkoutError) {
           // Same reasoning as CartScreen: the webhook still decides the
           // real outcome, but a dismissal produces no webhook at all, so
-          // report it or this order stays payment_pending forever.
+          // report it or this order stays payment_pending forever. The
+          // SDK's code/description ride along as diagnostics — see
+          // CartScreen for why they are recorded but not interpreted.
+          const gatewayError = checkoutError as { code?: unknown; description?: unknown } | undefined;
+          const code = typeof gatewayError?.code === 'number' ? gatewayError.code : undefined;
+          const description =
+            typeof gatewayError?.description === 'string' ? gatewayError.description.slice(0, 500) : undefined;
+          console.warn('[checkout] Razorpay sheet closed (pay again)', { code, description });
           await checkoutClient
-            .POST('/student/orders/{orderId}/payment-cancelled', { params: { path: { orderId } } })
+            .POST('/student/orders/{orderId}/payment-cancelled', {
+              params: { path: { orderId } },
+              body: {
+                ...(code !== undefined ? { gateway_error_code: code } : {}),
+                ...(description ? { gateway_error_description: description } : {}),
+              },
+            })
             .catch(() => undefined);
           await load();
         }
@@ -415,6 +438,32 @@ export function OrderDetailScreen({ route, navigation }: Props) {
           </View>
         ) : null}
 
+        {order.status === 'payment_cancelled' ? (
+          <View
+            style={{ borderRadius: radius['5xl'], backgroundColor: tile('neutral').backgroundColor }}
+            className="flex-row gap-sm p-md"
+          >
+            <View
+              style={{ width: size.touch, height: size.touch, borderRadius: radius.lg, backgroundColor: colors.espresso }}
+              className="items-center justify-center"
+            >
+              <Icon name="close" size={20} color={colors.surface} />
+            </View>
+            <View className="flex-1 gap-glyph">
+              <Text className="text-body-bold" style={{ color: tile('neutral').color }}>
+                Payment cancelled
+              </Text>
+              {/* Says plainly that no money moved. `payment_cancelled` is
+                  reached by closing the payment sheet, so nothing was ever
+                  charged — unlike `cancelled`, which can follow a payment
+                  that did go through. */}
+              <Text className="text-label" style={{ color: tile('neutral').color }}>
+                Nothing was charged. Place the order again whenever you're ready.
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
         {itemsCard}
 
         {order.status === 'payment_pending' ? (
@@ -464,8 +513,15 @@ export function OrderDetailScreen({ route, navigation }: Props) {
           </Pressable>
         ) : null}
 
-        {order.status === 'payment_failed' || order.status === 'payment_pending' ? (
-          <View className="mt-auto gap-sm">
+        {/* The action area is now unconditional. It used to render only for
+            payment_failed/payment_pending, which left every TERMINAL status
+            — payment_cancelled, cancelled, delivered — on a screen with no
+            way forward at all. That is reached by cancelling the payment
+            sheet, since the Cart replaces itself with this screen, so the
+            diner landed somewhere with nothing to press. Only the primary
+            button is conditional; "Back to home" always shows. */}
+        <View className="mt-auto gap-sm">
+          {order.status === 'payment_failed' || order.status === 'payment_pending' ? (
             <Pressable
               onPress={handlePayAgain}
               disabled={retrying}
@@ -477,16 +533,16 @@ export function OrderDetailScreen({ route, navigation }: Props) {
                 {order.status === 'payment_failed' ? 'Pay again' : 'Resume payment'} · {formatRupees(order.total_amount)}
               </Text>
             </Pressable>
-            <Pressable
-              onPress={goHome}
-              accessibilityRole="button"
-              style={{ height: 56, borderWidth: 1.5, borderColor: colors.espresso, borderRadius: radius.pill }}
-              className="items-center justify-center"
-            >
-              <Text className="text-price text-text-primary">Back to home</Text>
-            </Pressable>
-          </View>
-        ) : null}
+          ) : null}
+          <Pressable
+            onPress={goHome}
+            accessibilityRole="button"
+            style={{ height: 56, borderWidth: 1.5, borderColor: colors.espresso, borderRadius: radius.pill }}
+            className="items-center justify-center"
+          >
+            <Text className="text-price text-text-primary">Back to home</Text>
+          </Pressable>
+        </View>
       </View>
     </Screen>
   );

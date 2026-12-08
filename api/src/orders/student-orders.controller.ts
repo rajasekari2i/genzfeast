@@ -8,6 +8,7 @@ import { CurrentTenantContext } from '../common/decorators/current-tenant-contex
 import type { TenantContext } from '../common/prisma/tenant-prisma.service';
 import { StudentOrdersService } from './student-orders.service';
 import { PlaceOrderRequestDto } from './dto/place-order.dto';
+import { PaymentCancelledDto } from './dto/payment-cancelled.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import type {
   OrderDetailResponse,
@@ -84,8 +85,13 @@ export class StudentOrdersController {
   markPaymentCancelled(
     @CurrentTenantContext() ctx: TenantContext,
     @Param('orderId', ParseUUIDPipe) orderId: string,
+    /* Optional diagnostics only — see PaymentCancelledDto. A client that
+       sends no body at all (an older build, or a path with nothing to
+       report) still works: every field is optional, so the global
+       ValidationPipe accepts an empty object. */
+    @Body() diagnostics: PaymentCancelledDto,
   ): Promise<OrderResponse> {
-    return this.studentOrdersService.markPaymentCancelled(ctx, orderId);
+    return this.studentOrdersService.markPaymentCancelled(ctx, orderId, diagnostics);
   }
 
   /**
