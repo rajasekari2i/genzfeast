@@ -1,5 +1,7 @@
 import React from 'react';
 import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { spacing } from '../theme/tokens';
 
 /**
  * Shared screen shell — every screen renders through this, so theming it once
@@ -12,6 +14,19 @@ import { ScrollView, View } from 'react-native';
  *
  * `title` is never rendered visibly — every screen gets its title from its
  * Stack.Screen options. Kept as the accessibility label.
+ *
+ * SAFE AREA. This component owns it for the whole app, because nothing else
+ * can: every route in every navigator is `headerShown: false`, so React
+ * Navigation never contributes an inset, and styles.xml makes both system
+ * bars transparent — so content draws UNDER them. Without the padding below,
+ * the Android navigation bar sits on top of whatever is at the bottom of the
+ * screen (reported on Samsung: the Cart's Place order bar and Profile's Log
+ * out button were both half-covered), and the status bar sits on top of
+ * whatever is at the top.
+ *
+ * The app is portrait-locked (AndroidManifest `screenOrientation="portrait"`),
+ * so `left`/`right` insets are always 0 here and are deliberately not applied
+ * — if that lock is ever lifted, they need adding.
  */
 export function Screen({
   title,
@@ -51,16 +66,36 @@ export function Screen({
   const ground =
     surface === 'admin' ? 'bg-background-alt' : surface === 'brand' ? 'bg-primary' : 'bg-background';
 
+  const insets = useSafeAreaInsets();
+  // A `header` is full-bleed chrome that reaches the screen edges, and
+  // AdminHeader/AdminPageHeader already add `insets.top` to their own
+  // padding. Adding it again here would double the gap on every admin
+  // screen, so the header is left to own the top edge when present.
+  const paddingTop = header ? 0 : insets.top;
+
   if (!scroll) {
     return (
-      <View className={`flex-1 ${ground}`} accessibilityLabel={title}>
+      <View className={`flex-1 ${ground}`} style={{ paddingTop }} accessibilityLabel={title}>
         {header}
-        <View className="flex-1 p-md">{children}</View>
+        {/* Overrides p-md's bottom padding rather than adding a second box:
+            the gap under the last element is the design's 16 PLUS whatever
+            the system bar occupies. */}
+        <View className="flex-1 p-md" style={{ paddingBottom: spacing.md + insets.bottom }}>
+          {children}
+        </View>
       </View>
     );
   }
   return (
-    <ScrollView className={`flex-1 ${ground}`} accessibilityLabel={title}>
+    <ScrollView
+      className={`flex-1 ${ground}`}
+      style={{ paddingTop }}
+      // On the content container, NOT the ScrollView's own style: this has
+      // to be scrollable space so the last item can travel up clear of the
+      // navigation bar, not a dead gutter permanently pinned to the frame.
+      contentContainerStyle={{ paddingBottom: insets.bottom }}
+      accessibilityLabel={title}
+    >
       {header}
       <View className="p-md">{children}</View>
     </ScrollView>
