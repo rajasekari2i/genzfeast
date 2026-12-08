@@ -207,6 +207,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/student/orders/{orderId}/payment-cancelled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record that the diner closed the payment sheet without paying
+         * @description Razorpay delivers no webhook when a user simply dismisses checkout, so without this an abandoned order sat in `payment_pending` forever: stuck in My Orders' Upcoming tab and still occupying the diner's single unresolved-order slot, which blocked them from ordering anything else. The order now moves to `payment_cancelled` and appears under History.
+         *     The ONLY endpoint where a client influences order status, so it is scoped to the weakest possible claim: it can move an order from `payment_pending` to `payment_cancelled` and nothing else. It cannot mark anything paid — only the webhook does that (Architecture §7) — and both RLS and a transition trigger enforce the same restriction independently of this code.
+         *     The claim is provisional even after it succeeds. A dismissal can race a payment that genuinely went through, so a later success webhook RECLAIMS a `payment_cancelled` order and finalises it as `order_placed`: money moving is always honoured over a client's report that it did not.
+         *     Deliberately forgiving, because the caller is a catch block with a diner who has already walked away: any status other than `payment_pending` is left untouched and returned as-is, rather than raising a 409 nothing can act on.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orderId: components["parameters"]["OrderId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The order as it now stands — changed, or already resolved by the webhook */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                404: components["responses"]["NotFound"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/student/orders/{orderId}/cancel": {
         parameters: {
             query?: never;
@@ -340,7 +385,7 @@ export interface components {
             /** Format: uuid */
             id?: string;
             /** @enum {string} */
-            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled";
+            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled" | "payment_cancelled";
             total_amount?: number;
             /** Format: date-time */
             placed_at?: string;

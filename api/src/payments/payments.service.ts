@@ -130,7 +130,24 @@ export class PaymentsService {
         const order = attempt.order;
 
         if (outcome.success) {
-          if (order.status !== 'payment_pending') {
+          // `payment_cancelled` is claimable here, not just `payment_pending`.
+          // That status is written by the CLIENT when the diner dismisses the
+          // Razorpay sheet (StudentOrdersService.markPaymentCancelled), and
+          // the dismissal can race a payment that actually went through — the
+          // sheet can fail to report success, or the user can background the
+          // app at exactly the wrong moment. If a success webhook then
+          // arrived for an order we had marked cancelled, the old guard
+          // recorded `payment_attempt_no_op` and left it cancelled: money
+          // taken, order dead, nothing to show the diner.
+          //
+          // This is the asymmetric reconciliation rule the retry path already
+          // states — a success means money MOVED and is always honored, a
+          // failure on a superseded attempt is a no-op. A client's claim that
+          // it abandoned is only ever provisional; the webhook still has the
+          // final word, which is the invariant that matters (CLAUDE.md: only
+          // the webhook finalizes an order).
+          const reclaimedFromCancelled = order.status === 'payment_cancelled';
+          if (order.status !== 'payment_pending' && !reclaimedFromCancelled) {
             // Order already finalized by a different attempt (or this one,
             // concurrently). Money moved on THIS attempt but the order's
             // fate was already decided — record it, don't touch the order.
@@ -161,6 +178,19 @@ export class PaymentsService {
           await tx.orderAuditLog.create({
             data: { orderId: order.id, companyId: order.companyId, eventType: 'payment_succeeded', performedBy: null },
           });
+          if (reclaimedFromCancelled) {
+            // Worth its own event: the diner was told the order was
+            // cancelled and then it became live again. Anyone reading this
+            // order's history later needs to see why.
+            await tx.orderAuditLog.create({
+              data: {
+                orderId: order.id,
+                companyId: order.companyId,
+                eventType: 'payment_cancelled_reclaimed_by_webhook',
+                performedBy: null,
+              },
+            });
+          }
           return {
             success: true,
             userId: updated.userId,

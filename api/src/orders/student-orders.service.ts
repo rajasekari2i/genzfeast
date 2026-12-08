@@ -235,6 +235,83 @@ export class StudentOrdersService {
     return toOrderResponse(cancelled, windowSeconds);
   }
 
+  /**
+   * The diner closed the Razorpay sheet without paying.
+   *
+   * Razorpay delivers no webhook when a user simply dismisses checkout, so
+   * without this the order sat in `payment_pending` forever: stuck in My
+   * Orders' Upcoming tab, and still occupying the diner's single
+   * unresolved-order slot, which blocked them from ordering anything else.
+   *
+   * This is the one place a CLIENT influences order status, so it is kept
+   * as narrow as the claim deserves:
+   *
+   *   - It can only ever move payment_pending -> payment_cancelled. It
+   *     cannot mark anything successful, which is the invariant that
+   *     actually matters (CLAUDE.md: only the webhook finalizes an order).
+   *     RLS enforces the same transition independently.
+   *   - The move is conditional on the row STILL being payment_pending, so
+   *     a webhook that finalized the order microseconds earlier wins.
+   *   - It is provisional even after it succeeds: PaymentsService lets a
+   *     later success webhook reclaim a payment_cancelled order, because a
+   *     dismissal can race a payment that genuinely went through. A client
+   *     saying "I abandoned" is a hint, never the last word.
+   *
+   * Idempotent and quiet by design — this is called from a catch block on
+   * the client, where there is nothing useful to show a diner who has
+   * already walked away. Any status other than payment_pending is simply
+   * left alone.
+   */
+  async markPaymentCancelled(ctx: TenantContext, orderId: string): Promise<OrderResponse> {
+    const order = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
+      tx.order.findFirst({ where: { id: orderId, userId: ctx.userId as string, companyId: ctx.companyId as string } }),
+    );
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.status !== 'payment_pending') {
+      // Already resolved one way or another — a webhook got there first, or
+      // this is a duplicate call. Report the order as it stands rather than
+      // erroring: the client is in a catch block and cannot act on a 409.
+      return toOrderResponse(order, this.cancellationWindowSeconds);
+    }
+
+    const updated = await this.tenantPrisma.runInTenantContext(ctx, async (tx) => {
+      let row;
+      try {
+        row = await tx.order.update({
+          where: { id: order.id, status: 'payment_pending' },
+          data: { status: 'payment_cancelled', paymentStatus: 'cancelled', updatedBy: ctx.userId },
+        });
+      } catch (error) {
+        // P2025 means the status changed under us between the read above
+        // and this write — the webhook won the race, which is the correct
+        // outcome. Not an error for the caller.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          return null;
+        }
+        throw error;
+      }
+      await tx.orderAuditLog.create({
+        data: {
+          orderId: row.id,
+          companyId: row.companyId,
+          eventType: 'payment_cancelled_by_diner',
+          performedBy: ctx.userId,
+        },
+      });
+      return row;
+    });
+
+    if (!updated) {
+      const current = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>
+        tx.order.findFirstOrThrow({ where: { id: orderId, userId: ctx.userId as string } }),
+      );
+      return toOrderResponse(current, this.cancellationWindowSeconds);
+    }
+    return toOrderResponse(updated, this.cancellationWindowSeconds);
+  }
+
   /** 404 (never 403) for a foreign/nonexistent order, so cross-student access reveals nothing (FR-013/FR-017). */
   async getOrder(ctx: TenantContext, orderId: string): Promise<OrderDetailResponse> {
     const order = await this.tenantPrisma.runInTenantContext(ctx, (tx) =>

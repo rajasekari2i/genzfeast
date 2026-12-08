@@ -28,6 +28,10 @@ export interface ProductForBrowsingResponse {
  * policy (migration 20261205000000).
  */
 export const CANCELLABLE_STATUSES = ['payment_pending', 'payment_failed', 'order_placed'];
+// `payment_cancelled` is absent on purpose, as are `delivered` and
+// `cancelled`: all three are terminal. An abandoned checkout is already
+// closed, so there is nothing left for the diner to cancel, and the
+// one-unresolved-order index no longer counts it — they simply order again.
 
 /**
  * The deadline, or null when this order can never be cancelled. Returning

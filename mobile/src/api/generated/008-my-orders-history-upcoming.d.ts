@@ -103,7 +103,7 @@ export interface components {
             /** Format: uuid */
             id?: string;
             /** @enum {string} */
-            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled";
+            status?: "payment_pending" | "order_placed" | "order_ready" | "payment_failed" | "delivered" | "cancelled" | "payment_cancelled";
             total_amount?: number;
             /** Format: date-time */
             placed_at?: string;

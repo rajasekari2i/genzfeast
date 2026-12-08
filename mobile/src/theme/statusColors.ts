@@ -22,7 +22,8 @@ export type OrderStatus =
   | 'order_ready'
   | 'payment_failed'
   | 'delivered'
-  | 'cancelled';
+  | 'cancelled'
+  | 'payment_cancelled';
 
 export interface StatusColorEntry {
   /** Badge background. */
@@ -48,6 +49,11 @@ const STATUS_ACCENT: Record<OrderStatus, { accent: AccentName; label: string }> 
   // nothing wrong, and payment_failed already owns red for the state that
   // actually needs attention. Grey reads as "closed, nothing to do".
   cancelled: { accent: 'neutral', label: 'Cancelled' },
+  // Distinct from both `cancelled` (a paid order the diner cancelled) and
+  // `payment_failed` (the gateway declined): nobody was charged and nothing
+  // went wrong — the diner simply closed the payment sheet. Neutral, like
+  // `cancelled`, because it needs no action.
+  payment_cancelled: { accent: 'neutral', label: 'Payment Cancelled' },
 };
 
 function entry(pair: AccentPair, label: string): StatusColorEntry {
@@ -67,6 +73,7 @@ export const statusColors: Record<OrderStatus, StatusColorEntry> = {
   payment_failed: entry(accents.red, STATUS_ACCENT.payment_failed.label),
   delivered: entry(accents.mint, STATUS_ACCENT.delivered.label),
   cancelled: entry(accents.neutral, STATUS_ACCENT.cancelled.label),
+  payment_cancelled: entry(accents.neutral, STATUS_ACCENT.payment_cancelled.label),
 };
 
 /**
