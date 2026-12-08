@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Image, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import RazorpayCheckout from 'react-native-razorpay';
 import { Screen } from '../../components/Screen';
@@ -20,7 +20,16 @@ type Props = NativeStackScreenProps<StudentStackParamList, 'Cart'>;
 
 const client = createTypedClient<paths>();
 
-type Product = { id: string; name: string; description: string; price: number };
+type Product = {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  /** Was omitted from this type entirely, so the field the API already
+      returns was fetched and then discarded — which is why every cart line
+      fell back to the placeholder cloche. */
+  image_url: string | null;
+};
 
 /**
  * UI Design §4.6 — line items, Total Amount, payment method selector
@@ -251,9 +260,25 @@ export function CartScreen({ navigation }: Props) {
                 >
                   <View
                     style={{ width: 64, height: 64, borderRadius: radius.xl, backgroundColor: productTint(product.id) }}
-                    className="items-center justify-center"
+                    /* overflow-hidden so the photo is clipped to the tile's
+                       rounded corners rather than squaring them off. */
+                    className="items-center justify-center overflow-hidden"
                   >
+                    {/* Same layering ProductCard uses on Home: the tinted
+                        tile and cloche are the GROUND, visible only for a
+                        product with no photo, and the image covers them
+                        when there is one. Keeping the order means a
+                        slow-loading or broken image degrades to the
+                        placeholder instead of a blank tile. */}
                     <Icon name="cloche" size={28} color={colors.textBody} />
+                    {product.image_url ? (
+                      <Image
+                        source={{ uri: product.image_url }}
+                        className="w-full h-full absolute"
+                        resizeMode="cover"
+                        accessibilityLabel={product.name}
+                      />
+                    ) : null}
                   </View>
                   <View className="flex-1 gap-glyph">
                     <Text className="text-body-bold text-text-primary" numberOfLines={1}>{product.name}</Text>
