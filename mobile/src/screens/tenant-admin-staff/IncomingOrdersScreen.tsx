@@ -1,9 +1,9 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { DrawerActions, useFocusEffect } from '@react-navigation/native';
 import { Screen } from '../../components/Screen';
-import { AdminPageHeader } from '../../components/AdminPageHeader';
+import { AdminPageHeader, AdminSearchBar } from '../../components/AdminPageHeader';
 import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../components/EmptyState';
 import { colors, radius, size } from '../../theme/tokens';
@@ -30,6 +30,19 @@ type OrderSummary = {
   placed_at: string;
   status: 'order_placed' | 'order_ready';
 };
+
+/**
+ * Strips everything that is not a letter or digit, and lower-cases.
+ *
+ * Staff type what they see on the diner's phone, which renders the
+ * reference as "#B942D4A3" — so the "#" has to be ignored, as do stray
+ * spaces and the case difference against a stored uppercase reference.
+ * Applied to BOTH sides of the comparison so the two can never disagree
+ * about formatting.
+ */
+function normaliseReference(value: string): string {
+  return value.replace(/[^a-z0-9]/gi, '').toLowerCase();
+}
 
 /**
  * "2× Chicken Fried Rice · 1× Veg Noodles" — one scannable line.
@@ -71,6 +84,7 @@ export function IncomingOrdersScreen({ navigation }: Props) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   /** The order whose "Ready" tap is in flight — disables just that row's button. */
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -124,6 +138,15 @@ export function IncomingOrdersScreen({ navigation }: Props) {
     }, [load]),
   );
 
+  /* Filtered in memory rather than through the API: this endpoint returns
+     the whole queue as a plain array (it is deliberately unpaginated), so
+     the rows are already here and a round trip would only add latency to
+     every keystroke. Same approach UserListScreen takes. */
+  const query = normaliseReference(searchQuery);
+  const visibleOrders = query
+    ? orders.filter((order) => normaliseReference(order.reference).includes(query))
+    : orders;
+
   return (
     <Screen
       surface="admin"
@@ -163,13 +186,36 @@ export function IncomingOrdersScreen({ navigation }: Props) {
                 style={{ backgroundColor: colors.primary, borderRadius: radius.pill }}
                 className="px-md py-xs"
               >
-                <Text className="text-label-bold text-espresso">
-                  {orders.length} to hand over
-                </Text>
+                <Text className="text-label-bold text-espresso">{orders.length} to hand over</Text>
               </View>
             ) : null
           }
-        />
+        >
+          {/* Only worth showing when there is a queue to search. A lone
+              order is faster to read than to type. */}
+          {orders.length > 1 ? (
+            <AdminSearchBar>
+              <TextInput
+                style={{
+                  height: size.field,
+                  borderRadius: radius.xl,
+                  backgroundColor: colors.surface,
+                  paddingLeft: 44,
+                  paddingRight: 16,
+                  color: colors.espresso,
+                }}
+                className="text-body"
+                placeholder="Search order number"
+                placeholderTextColor={colors.textSecondary}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                accessibilityLabel="Search orders by order number"
+              />
+            </AdminSearchBar>
+          ) : null}
+        </AdminPageHeader>
       }
     >
       {errorMessage ? <Text className="text-body text-red-strong pb-sm">{errorMessage}</Text> : null}
@@ -178,11 +224,21 @@ export function IncomingOrdersScreen({ navigation }: Props) {
         <ActivityIndicator />
       ) : orders.length === 0 ? (
         <EmptyState icon="🧾" title="No incoming orders" subtitle="New paid orders will show up here." />
+      ) : visibleOrders.length === 0 ? (
+        /* A search that matched nothing is NOT the same as an empty queue,
+           and saying "no incoming orders" while orders are sitting right
+           there would read as data loss. Names the query back so a typo is
+           obvious. */
+        <EmptyState
+          icon="🔍"
+          title={`No order matching "${searchQuery.trim()}"`}
+          subtitle={`${orders.length} order${orders.length === 1 ? '' : 's'} in the queue. Check the number, or clear the search.`}
+        />
       ) : (
         <FlatList
           className="flex-1"
           contentContainerStyle={{ gap: 10 }}
-          data={orders}
+          data={visibleOrders}
           keyExtractor={(item) => item.id}
           renderItem={({ item: order }) => (
             /* Oldest first — first-in-first-served at the counter. The code
